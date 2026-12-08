@@ -15,6 +15,29 @@ const LINGER: Partial<Record<Mode, number>> = {
   summary: 16_000,
 };
 
+const area = (m: Mode) => SHELL[m].w * SHELL[m].h;
+
+/**
+ * Content swap. When the shell is shrinking, the old view leaves quickly and the
+ * new one waits until the shell has mostly caught up, so a small pill never sits
+ * inside a big empty box. When growing, the new view can arrive early.
+ */
+const SWAP = {
+  hidden: (shrink: boolean) => ({ opacity: 0, scale: shrink ? 0.97 : 0.94, filter: "blur(6px)" }),
+  show: (shrink: boolean) => ({
+    opacity: 1,
+    scale: 1,
+    filter: "blur(0px)",
+    transition: { duration: 0.26, delay: shrink ? 0.15 : 0.06 },
+  }),
+  exit: (shrink: boolean) => ({
+    opacity: 0,
+    scale: 0.98,
+    filter: "blur(3px)",
+    transition: { duration: shrink ? 0.1 : 0.14 },
+  }),
+};
+
 /**
  * The morphing island. The native window is resized *around* the animation:
  * grown before expanding, shrunk after collapsing, so the spring never clips.
@@ -24,6 +47,8 @@ export function Island() {
   const backend = useStore((s) => s.backend);
   const pending = useStore((s) => s.snapshot?.reminder.pending ?? false);
   const [shown, setShown] = useState<Mode>(mode);
+  const [shrink, setShrink] = useState(false);
+  const shownRef = useRef<Mode>(mode);
   const [hovered, setHovered] = useState(false);
   // Low on the screen the island grows upward, pinned by its bottom edge.
   const [growUp, setGrowUp] = useState(false);
@@ -48,7 +73,12 @@ export function Island() {
     const f = frame.current;
     setFrame(Math.max(f.w, target.w), Math.max(f.h, target.h), mode === "dashboard")
       .catch(() => {})
-      .finally(() => !cancelled && setShown(mode));
+      .finally(() => {
+        if (cancelled) return;
+        setShrink(area(mode) < area(shownRef.current));
+        shownRef.current = mode;
+        setShown(mode);
+      });
     return () => {
       cancelled = true;
     };
@@ -110,14 +140,16 @@ export function Island() {
         role="region"
         aria-label="Minums"
       >
-        <AnimatePresence initial={false}>
+        <AnimatePresence initial={false} custom={shrink}>
           <motion.div
             key={shown}
             className="absolute inset-x-0 top-0 z-10 mx-auto"
             style={{ width: size.w, height: size.h }}
-            initial={{ opacity: 0, scale: 0.94, filter: "blur(6px)" }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)", transition: { duration: 0.28, delay: 0.06 } }}
-            exit={{ opacity: 0, scale: 0.96, filter: "blur(4px)", transition: { duration: 0.14 } }}
+            custom={shrink}
+            variants={SWAP}
+            initial="hidden"
+            animate="show"
+            exit="exit"
           >
             <View mode={shown} />
           </motion.div>

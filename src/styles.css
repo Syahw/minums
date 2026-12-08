@@ -138,6 +138,9 @@ input {
   background: var(--island);
   box-shadow: inset 0 0 0 1px var(--island-edge), var(--shadow);
   isolation: isolate;
+  /* The dashboard is a lighter surface; ease between tones instead of snapping
+     (a snap while the shell is still tall reads as a flash when collapsing). */
+  transition: background-color 0.28s ease;
 }
 .island-shell[data-mode="compact"] {
   box-shadow: inset 0 0 0 1px var(--island-edge), var(--shadow-compact);

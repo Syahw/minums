@@ -1,7 +1,7 @@
 {
   "name": "minums",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "A Dynamic Island–style hydration companion for macOS and Windows.",
   "license": "MIT",
   "type": "module",

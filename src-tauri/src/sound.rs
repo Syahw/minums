@@ -13,7 +13,8 @@ pub fn play_reminder() {
     }
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_OK, MessageBeep};
+        use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+        use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
         // The user's own "Asterisk" system sound, so it follows their sound scheme.
         // SAFETY: MessageBeep takes a plain flag and has no preconditions.
         unsafe { MessageBeep(MB_OK) };

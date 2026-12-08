@@ -214,6 +214,13 @@ input {
   background: linear-gradient(180deg, var(--aqua), color-mix(in srgb, var(--aqua) 70%, var(--blue)));
   filter: brightness(1.08);
 }
+/* Light theme: the generic light chip rule is more specific, so the accent
+   needs its own selector here. White text needs a deeper blue to stay legible. */
+[data-theme="light"] .island-shell .chip[data-accent="true"],
+[data-theme="light"] .island-shell .chip[data-accent="true"]:hover {
+  background: linear-gradient(180deg, #1d8fd6, var(--blue));
+  color: #ffffff;
+}
 
 .ghost {
   display: inline-flex;

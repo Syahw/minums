@@ -1,0 +1,346 @@
+@import "tailwindcss";
+
+/* ── Design tokens ────────────────────────────────────────────────────────
+   Dark is the default; light mirrors every token. Components only ever use
+   these variables (through Tailwind's theme below), never raw colours. */
+:root {
+  --island: #050607;
+  --island-edge: rgba(255, 255, 255, 0.07);
+  --surface: #0d0f12;
+  --surface-2: #15181c;
+  --surface-3: #1d2126;
+  --hover: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.07);
+  --text: #f2f5f8;
+  --text-2: rgba(226, 234, 242, 0.64);
+  --text-3: rgba(226, 234, 242, 0.38);
+  --aqua: #5ad8ff;
+  --blue: #3d8bff;
+  --mint: #5eead4;
+  --warm: #ffb36b;
+  --danger: #ff6b6b;
+  --on-accent: #02131c;
+  --shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-compact: 0 6px 14px -6px rgba(0, 0, 0, 0.7);
+  --water-top: #8eeeff;
+  --water-bottom: #2f7bff;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --island: #fbfbfd;
+  --island-edge: rgba(15, 23, 42, 0.09);
+  --surface: #f6f7f9;
+  --surface-2: #ffffff;
+  --surface-3: #eceef2;
+  --hover: rgba(15, 23, 42, 0.05);
+  --line: rgba(15, 23, 42, 0.08);
+  --text: #0c1117;
+  --text-2: rgba(12, 17, 23, 0.6);
+  --text-3: rgba(12, 17, 23, 0.4);
+  --aqua: #0aa5e0;
+  --blue: #2563eb;
+  --mint: #0d9488;
+  --warm: #ea7c1c;
+  --danger: #e11d48;
+  --on-accent: #ffffff;
+  --shadow: 0 12px 30px -10px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --shadow-compact: 0 6px 14px -6px rgba(15, 23, 42, 0.35);
+  --water-top: #67dcff;
+  --water-bottom: #2563eb;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-island: var(--island);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-2);
+  --color-fg-3: var(--text-3);
+  --color-aqua: var(--aqua);
+  --color-blue: var(--blue);
+  --color-mint: var(--mint);
+  --color-warm: var(--warm);
+  --color-danger: var(--danger);
+  --color-on-accent: var(--on-accent);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-round: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  /* The native window is transparent; only the island paints. */
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--text);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* Browser preview (npm run dev): a soft "desktop" so the island has context. */
+html[data-web] body {
+  background:
+    radial-gradient(1200px 600px at 20% 10%, #1e3a5f 0%, transparent 60%),
+    radial-gradient(900px 600px at 90% 80%, #3b1d4a 0%, transparent 60%),
+    #0b0d12;
+}
+html[data-web][data-theme="light"] body {
+  background:
+    radial-gradient(1200px 600px at 20% 10%, #cfe8ff 0%, transparent 60%),
+    radial-gradient(900px 600px at 90% 80%, #f3dcff 0%, transparent 60%),
+    #eef1f5;
+}
+
+.num {
+  font-family: var(--font-round);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+button {
+  cursor: default;
+  font: inherit;
+  color: inherit;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--aqua);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ── Island shell ─────────────────────────────────────────────────────── */
+.island-shell {
+  position: relative;
+  overflow: hidden;
+  background: var(--island);
+  box-shadow: inset 0 0 0 1px var(--island-edge), var(--shadow);
+  isolation: isolate;
+}
+.island-shell[data-mode="compact"] {
+  box-shadow: inset 0 0 0 1px var(--island-edge), var(--shadow-compact);
+}
+.island-shell[data-mode="dashboard"] {
+  background: var(--surface);
+}
+/* Soft top sheen: the "subtle glass" without blur cost. */
+.island-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 40%);
+  z-index: 0;
+}
+[data-theme="light"] .island-shell::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), transparent 40%);
+}
+
+/* Attention glow while a reminder is waiting. */
+.island-shell[data-attention="true"] {
+  animation: attention 2.8s ease-in-out infinite;
+}
+@keyframes attention {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 1px var(--island-edge), var(--shadow-compact), 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aqua) 55%, transparent), var(--shadow-compact),
+      0 0 14px -2px color-mix(in srgb, var(--aqua) 45%, transparent);
+  }
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 600;
+  font-size: 13px;
+  transition: background 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.island-shell:not([data-mode="dashboard"]) .chip {
+  background: rgba(255, 255, 255, 0.08);
+}
+[data-theme="light"] .island-shell:not([data-mode="dashboard"]) .chip {
+  background: rgba(15, 23, 42, 0.05);
+}
+.chip:hover {
+  background: color-mix(in srgb, var(--aqua) 18%, var(--surface-3));
+}
+.island-shell:not([data-mode="dashboard"]) .chip:hover {
+  background: color-mix(in srgb, var(--aqua) 22%, transparent);
+}
+.chip:active {
+  transform: scale(0.96);
+}
+.chip[data-accent="true"],
+.island-shell .chip[data-accent="true"] {
+  background: linear-gradient(180deg, var(--aqua), color-mix(in srgb, var(--aqua) 70%, var(--blue)));
+  color: var(--on-accent);
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--aqua) 80%, transparent);
+}
+.chip[data-accent="true"]:hover,
+.island-shell .chip[data-accent="true"]:hover {
+  background: linear-gradient(180deg, var(--aqua), color-mix(in srgb, var(--aqua) 70%, var(--blue)));
+  filter: brightness(1.08);
+}
+
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-weight: 500;
+  font-size: 12px;
+  transition: background 0.15s, color 0.15s;
+}
+.ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.ghost:active {
+  transform: scale(0.97);
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--text-2);
+  transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+/* ── Dashboard bits ───────────────────────────────────────────────────── */
+.panel {
+  background: var(--surface-2);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+.scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.field {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+  outline: none;
+  transition: box-shadow 0.15s;
+}
+.field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--aqua);
+}
+.field::-webkit-inner-spin-button,
+.field::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"].field {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input[type="time"].field::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+/* ── Water ────────────────────────────────────────────────────────────── */
+@keyframes wave-x {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--wave-period, 24px));
+  }
+}
+.wave {
+  animation: wave-x var(--wave-speed, 2.6s) linear infinite;
+}
+.wave[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+@keyframes wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-9deg);
+  }
+  60% {
+    transform: rotate(7deg);
+  }
+  85% {
+    transform: rotate(-3deg);
+  }
+}
+.wiggle-on-hover:hover .droplet {
+  animation: wiggle 0.6s ease-in-out;
+  transform-origin: 50% 80%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

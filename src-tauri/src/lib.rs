@@ -1,0 +1,167 @@
+//! Minums desktop shell.
+//!
+//! Module map:
+//! - `model`      — serialisable types shared with the UI
+//! - `hydration`  — pure domain logic (days, streaks, achievements)
+//! - `scheduler`  — pure reminder state machine
+//! - `messages`   — rotating, context-aware reminder copy
+//! - `db`         — SQLite persistence
+//! - `core`       — glues the above together; no Tauri dependency
+//! - `actions`    — side effects shared by commands, tray and heartbeat
+//! - `commands`   — IPC surface for the UI
+//! - `runtime`    — heartbeat thread (scheduler, sleep/wake, rollover)
+//! - `window`     — island window geometry & behaviour
+//! - `tray`       — menu bar / system tray
+//! - `idle`       — platform idle-time detection
+//! - `sound`      — reminder chime
+//! - `updater`    — signed self-updates
+//!
+//! **Locking rule:** Tauri getters (monitor queries, positions) and menu
+//! updates issued off the main thread *block* until the main thread services
+//! them. To stay deadlock-free the main thread never takes an app lock:
+//! commands are `async` (worker pool) and tray/window callbacks hand their
+//! work to a short-lived thread or a channel.
+
+mod actions;
+mod commands;
+mod core;
+mod db;
+mod hydration;
+mod idle;
+mod messages;
+mod model;
+mod runtime;
+mod scheduler;
+mod sound;
+mod tray;
+mod updater;
+mod window;
+
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, MutexGuard};
+
+use chrono::Local;
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_updater::Update;
+
+use crate::core::Core;
+use crate::db::Db;
+use crate::window::Geo;
+
+pub struct AppState {
+    pub core: Mutex<Core>,
+    pub geo: Mutex<Geo>,
+    pub tray: Mutex<Option<tray::TrayHandles>>,
+    /// Nudges the heartbeat thread to tick immediately.
+    pub wake: Mutex<Sender<()>>,
+    /// A downloaded-but-not-yet-installed update found by the last check.
+    pub update: Mutex<Option<Update>>,
+}
+
+/// Lock a mutex, recovering from poisoning (a panicked holder must not take
+/// the whole companion down with it).
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Must be registered first: a second launch just surfaces the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let app = app.clone();
+            std::thread::spawn(move || tray::open_dashboard(&app));
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::log_drink,
+            commands::undo_last,
+            commands::delete_drink,
+            commands::update_settings,
+            commands::snooze,
+            commands::dismiss_reminder,
+            commands::pause_reminders,
+            commands::resume_reminders,
+            commands::set_island_frame,
+            commands::hide_island,
+            commands::reset_island_position,
+            commands::get_summary,
+            commands::quit_app,
+            commands::check_for_update,
+            commands::install_update,
+        ])
+        .setup(|app| {
+            // A menu bar utility: no Dock icon, no app switcher entry.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let handle = app.handle().clone();
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let db = Db::open(&dir.join("minums.db"))?;
+            let core = Core::load(db, Local::now());
+
+            let (wake_tx, wake_rx) = mpsc::channel();
+            app.manage(AppState {
+                core: Mutex::new(core),
+                geo: Mutex::new(Geo::default()),
+                tray: Mutex::new(None),
+                wake: Mutex::new(wake_tx),
+                update: Mutex::new(None),
+            });
+            actions::reconcile_autostart(&handle);
+
+            // Island window, positioned before it's ever shown.
+            let win = window::create(&handle)?;
+            {
+                let state = app.state::<AppState>();
+                let mut geo = lock(&state.geo);
+                geo.anchor = window::load_anchor(&handle);
+                window::apply(&win, &mut geo);
+            }
+            let moved = window::spawn_position_saver(handle.clone());
+            win.on_window_event({
+                let handle = handle.clone();
+                move |e| match e {
+                    WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        let _ = moved.send(());
+                    }
+                    // Alt+F4 on Windows etc.: hide instead of destroying the island.
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let h = handle.clone();
+                        std::thread::spawn(move || actions::hide_island(&h, None));
+                    }
+                    _ => {}
+                }
+            });
+            win.show()?;
+
+            let tray = tray::build(&handle)?;
+            *lock(&app.state::<AppState>().tray) = Some(tray);
+            actions::broadcast(&handle);
+
+            updater::spawn_background_checks(handle.clone());
+            runtime::spawn(handle, wake_rx);
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Minums")
+        .run(|app, event| match event {
+            // Keep running in the tray when windows go away; only explicit
+            // quits (which carry an exit code) end the process.
+            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                let app = app.clone();
+                std::thread::spawn(move || tray::open_dashboard(&app));
+            }
+            _ => {
+                let _ = app;
+            }
+        });
+}

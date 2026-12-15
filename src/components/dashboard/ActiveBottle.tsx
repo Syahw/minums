@@ -1,0 +1,92 @@
+// The bottle in use, as the dashboard's hero picture. In 3D (lazy-loaded
+// three.js, only while the dashboard is open: closing it unmounts and fully
+// disposes the renderer) or as a flat drawing when 3D is off or unavailable.
+// The water shows what's *in the bottle*, not today's intake.
+
+import { lazy, Suspense, useMemo, useState } from "react";
+import type { ModelSource } from "../../bottle3d/model";
+import type { Profile } from "../../bottle3d/profile";
+import { cavityOf, outlineOf, sampleById } from "../../bottle3d/samples";
+import { getBackend } from "../../lib/backend";
+import type { Bottle } from "../../lib/types";
+import { BottleSilhouette } from "../bottle/BottleSilhouette";
+import type { ViewerState } from "../bottle/BottleViewer";
+import { WaterGlass } from "../ui/WaterGlass";
+
+const BottleViewer = lazy(() => import("../bottle/BottleViewer"));
+
+const W = 100;
+const H = 150;
+
+/** Outline and cavity without loading three.js: a sample's own, or the one the Studio measured. */
+function shapeOf(b: Bottle): { outline: Profile; cavity: Profile; tint: string } | null {
+  if (b.kind === "sample" && b.sampleId) {
+    const s = sampleById(b.sampleId);
+    if (s) return { outline: outlineOf(s), cavity: cavityOf(s), tint: s.swatch };
+  }
+  if (b.profile && b.profile.outline.length > 1) return { outline: b.profile.outline, cavity: b.profile.cavity, tint: "var(--surface-3)" };
+  return null;
+}
+
+/** A model source that stays the same object while the bottle's model doesn't change. */
+function useSource(b: Bottle): ModelSource {
+  const orientation = b.profile?.orientation ?? null;
+  // The measured profile changes whenever the model or its orientation does (e.g. a rebuild).
+  const key = `${b.id}|${b.kind}|${b.sampleId}|${JSON.stringify(b.profile)}`;
+  return useMemo<ModelSource>(() => {
+    if (b.kind === "sample") return { kind: "sample", id: b.sampleId ?? "sample-trail" };
+    let cached: Promise<ArrayBuffer> | null = null;
+    return {
+      kind: "glb",
+      name: `${b.name}.glb`,
+      bytes: () => (cached ??= getBackend().then((be) => be.bottleModel(b.id))),
+      // A scan is stood up the way the Studio did it (automatic gives the same result).
+      orientation: b.kind === "scan" ? (orientation ?? "auto") : undefined,
+    };
+  }, [key]);
+}
+
+export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean }) {
+  const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
+  const shape = shapeOf(bottle);
+  const source = useSource(bottle);
+  const [state, setState] = useState<ViewerState>({ status: "loading" });
+  // No WebGL, or the model failed: draw it flat instead.
+  const failed = state.status === "error";
+
+  const flat = shape ? (
+    <BottleSilhouette outline={shape.outline} cavity={shape.cavity} fill={fill} width={W * 0.62} height={H} tint={shape.tint} />
+  ) : (
+    // A model that hasn't been measured yet (open it once in the Studio).
+    <WaterGlass ratio={fill} pourKey={0} width={W} />
+  );
+
+  if (!use3d || failed) {
+    return (
+      <div className="grid place-items-center" style={{ width: W, height: H }} aria-label={`${bottle.name}: ${bottle.currentMl} of ${bottle.capacityMl} ml`}>
+        {flat}
+      </div>
+    );
+  }
+  return (
+    <div className="relative" style={{ width: W, height: H }}>
+      {state.status !== "ready" && <div className="absolute inset-0 grid place-items-center">{flat}</div>}
+      <Suspense fallback={null}>
+        <BottleViewer
+          source={source}
+          fill={fill}
+          seeThrough
+          autoRotate={false}
+          pan={false}
+          // The canvas is small; full device resolution would be wasted work.
+          maxPixelRatio={2}
+          // ~150 px tall: a 512² texture is already more than it can show.
+          maxTextureSize={512}
+          onState={setState}
+          className="absolute inset-0"
+          label={`${bottle.name}, ${Math.round(fill * 100)}% full. Drag to turn it.`}
+        />
+      </Suspense>
+    </div>
+  );
+}

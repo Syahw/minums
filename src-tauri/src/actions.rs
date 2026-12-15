@@ -34,8 +34,15 @@ pub fn broadcast_snapshot(app: &AppHandle, snap: &Snapshot) {
     }
 }
 
-pub fn log_drink(app: &AppHandle, amount_ml: u32, drink_type: &str) -> Option<LoggedPayload> {
-    let res = lock(&app.state::<AppState>().core).log_drink(amount_ml, drink_type, Local::now());
+/// Log a drink; with `from_bottle` it's taken from the active bottle, if there is one.
+pub fn log_drink(
+    app: &AppHandle,
+    amount_ml: u32,
+    drink_type: &str,
+    from_bottle: bool,
+) -> Option<LoggedPayload> {
+    let res =
+        lock(&app.state::<AppState>().core).log_drink_from(amount_ml, drink_type, from_bottle, Local::now());
     match res {
         Ok(payload) => {
             let _ = app.emit(EV_LOGGED, &payload);

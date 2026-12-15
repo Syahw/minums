@@ -23,6 +23,8 @@ export interface Settings {
   dailySummary: boolean;
   reminderSound: boolean;
   autoCheckUpdates: boolean;
+  /** Show the bottle in use in 3D on the dashboard (off: a flat drawing). */
+  bottle3d: boolean;
 }
 
 export interface UpdateInfo {
@@ -46,6 +48,45 @@ export interface Drink {
   /** epoch ms */
   loggedAt: number;
   day: string;
+  /** The bottle it came from, and how much it took (less when the bottle ran out). */
+  bottleId: number | null;
+  bottleMl: number;
+}
+
+/** A bottle the user owns. Its contents are separate from daily intake. */
+export interface Bottle {
+  id: number;
+  name: string;
+  kind: "sample" | "scan" | "import";
+  sampleId: string | null;
+  scanId: string | null;
+  capacityMl: number;
+  currentMl: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Shape measured from its 3D model ([radius, height] points), for 2D drawings. */
+  profile: BottleProfile | null;
+}
+
+export interface BottleProfile {
+  outline: [number, number][];
+  cavity: [number, number][];
+  /** Rotation that stood the model up when measured (quaternion x, y, z, w). */
+  orientation?: [number, number, number, number] | null;
+}
+
+export interface NewBottle {
+  name: string;
+  sampleId?: string;
+  scanId?: string;
+  capacityMl: number;
+  currentMl?: number;
+}
+
+export interface BottlePatch {
+  name?: string;
+  capacityMl?: number;
+  currentMl?: number;
 }
 
 export interface DayStat {
@@ -95,6 +136,9 @@ export interface Snapshot {
   lifetime: { totalMl: number; drinks: number; daysTracked: number };
   suggestedMl: number;
   widgetHidden: boolean;
+  bottles: Bottle[];
+  /** Drinks are taken from this bottle unless logged as "not from my bottle". */
+  activeBottleId: number | null;
   platform: "macos" | "windows" | "linux" | "web";
   version: string;
 }

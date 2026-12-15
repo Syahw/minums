@@ -17,24 +17,30 @@ const LINGER: Partial<Record<Mode, number>> = {
 
 const area = (m: Mode) => SHELL[m].w * SHELL[m].h;
 
+type Swap = { shrink: boolean; heavy: boolean };
+
 /**
- * Content swap. When the shell is shrinking, the old view leaves quickly and the
- * new one waits until the shell has mostly caught up, so a small pill never sits
- * inside a big empty box. When growing, the new view can arrive early.
+ * Content swap. The old and new views always overlap, so the shell is never an
+ * empty box mid-morph. When shrinking, the old view lingers a little longer and
+ * the new one arrives slightly later, once the shell has mostly caught up.
+ * `heavy` (the dashboard is involved) skips the blur: filtering a 400x612 layer
+ * every frame is what makes the big transitions stutter.
  */
+const blur = (px: number, { heavy }: Swap) => (heavy ? "blur(0px)" : `blur(${px}px)`);
+
 const SWAP = {
-  hidden: (shrink: boolean) => ({ opacity: 0, scale: shrink ? 0.97 : 0.94, filter: "blur(6px)" }),
-  show: (shrink: boolean) => ({
+  hidden: (s: Swap) => ({ opacity: 0, scale: s.shrink ? 0.97 : 0.94, filter: blur(5, s) }),
+  show: (s: Swap) => ({
     opacity: 1,
     scale: 1,
     filter: "blur(0px)",
-    transition: { duration: 0.26, delay: shrink ? 0.15 : 0.06 },
+    transition: { duration: 0.24, delay: s.shrink ? 0.08 : 0.04 },
   }),
-  exit: (shrink: boolean) => ({
+  exit: (s: Swap) => ({
     opacity: 0,
     scale: 0.98,
-    filter: "blur(3px)",
-    transition: { duration: shrink ? 0.1 : 0.14 },
+    filter: blur(3, s),
+    transition: { duration: s.shrink ? 0.18 : 0.14 },
   }),
 };
 
@@ -47,7 +53,7 @@ export function Island() {
   const backend = useStore((s) => s.backend);
   const pending = useStore((s) => s.snapshot?.reminder.pending ?? false);
   const [shown, setShown] = useState<Mode>(mode);
-  const [shrink, setShrink] = useState(false);
+  const [swap, setSwap] = useState<Swap>({ shrink: false, heavy: false });
   const shownRef = useRef<Mode>(mode);
   const [hovered, setHovered] = useState(false);
   // Low on the screen the island grows upward, pinned by its bottom edge.
@@ -75,7 +81,8 @@ export function Island() {
       .catch(() => {})
       .finally(() => {
         if (cancelled) return;
-        setShrink(area(mode) < area(shownRef.current));
+        const prev = shownRef.current;
+        setSwap({ shrink: area(mode) < area(prev), heavy: mode === "dashboard" || prev === "dashboard" });
         shownRef.current = mode;
         setShown(mode);
       });
@@ -140,12 +147,12 @@ export function Island() {
         role="region"
         aria-label="Minums"
       >
-        <AnimatePresence initial={false} custom={shrink}>
+        <AnimatePresence initial={false} custom={swap}>
           <motion.div
             key={shown}
             className="absolute inset-x-0 top-0 z-10 mx-auto"
             style={{ width: size.w, height: size.h }}
-            custom={shrink}
+            custom={swap}
             variants={SWAP}
             initial="hidden"
             animate="show"

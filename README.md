@@ -44,6 +44,15 @@ Most water reminders are notification spam. Minums is a small, living desktop co
 - Sleep/wake aware: no backlog of missed reminders after the lid opens, just a gentle "welcome back" a couple of minutes later.
 - Single instance: launching Minums again opens the dashboard of the running copy.
 
+### Your bottle, in 3D
+
+- **Bottle Studio** (the bottle button on the dashboard) is where your bottles live: three sample designs, models you import (`.glb`) and bottles you scan.
+- **Scan a bottle.** A guided capture walks you round the bottle (or the bottle round on a turntable) and checks each photo for blur, light and overlap. Minums then builds the model on your Mac with Apple's Object Capture. Nothing is uploaded. This needs macOS 13 or later on a Mac that supports Object Capture; elsewhere you can still import a `.glb`. A textured, matte bottle works best: shiny steel and clear plastic are hard for photogrammetry.
+- **Track what's in it.** Pick the bottle you're using. Drinks you log come out of it, *Refill* tops it up, and the dashboard shows it in 3D with the water at its real level. Not every drink comes from your bottle: switch to *Other* when logging, or mark a drink *Not from bottle* afterwards. Your daily intake counts either way.
+- Settings → *3D bottle* switches the dashboard to a flat drawing.
+
+See [docs/3D_SCAN_PLAN.md](docs/3D_SCAN_PLAN.md) for the design, measurements and what has and hasn't been verified.
+
 ## Install
 
 > Pre-built installers are produced by the [Release workflow](.github/workflows/release.yml) when a `v*` tag is pushed.
@@ -116,6 +125,12 @@ npm run check        # TypeScript typecheck + frontend tests + Rust tests
 npm run lint:rust    # clippy, warnings as errors
 ```
 
+To run a real Object Capture reconstruction (macOS, about a minute), point the ignored smoke test at a folder of photos:
+
+```sh
+MINUMS_RECON_PHOTOS=~/Pictures/bottle cargo test --manifest-path src-tauri/Cargo.toml object_capture_smoke -- --ignored
+```
+
 The reminder scheduler, streak logic, achievements and persistence are covered by Rust unit tests that use an in-memory database. They include quiet hours, windows that cross midnight, inactive weekdays, away detection, snooze and pause expiry, sleep/wake with no backlog, and day rollover.
 
 ### Build
@@ -159,6 +174,7 @@ For the reasoning behind that, the window-resizing choreography, focus handling 
 | Away detection | `CGEventSourceSecondsSinceLastEventType` | `GetLastInputInfo` |
 | Launch at login | LaunchAgent | `HKCU\…\Run` registry entry |
 | Notifications | Notification Center | Toast notifications |
+| Bottle scanning | Object Capture via the bundled `minums-reconstruct` helper, macOS 13+. Verified on Apple silicon only | Not available yet; `.glb` import only (not yet tested on Windows) |
 
 Known limitations:
 

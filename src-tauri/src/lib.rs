@@ -14,6 +14,9 @@
 //! - `tray`       — menu bar / system tray
 //! - `idle`       — platform idle-time detection
 //! - `sound`      — reminder chime
+//! - `studio`     — the Bottle Studio window (3D bottle viewer)
+//! - `scan`       — scanner photo sets on disk
+//! - `recon`      — 3D reconstruction providers and the background job
 //! - `updater`    — signed self-updates
 //!
 //! **Locking rule:** Tauri getters (monitor queries, positions) and menu
@@ -30,9 +33,12 @@ mod hydration;
 mod idle;
 mod messages;
 mod model;
+mod recon;
 mod runtime;
+mod scan;
 mod scheduler;
 mod sound;
+mod studio;
 mod tray;
 mod updater;
 mod window;
@@ -93,6 +99,29 @@ pub fn run() {
             commands::quit_app,
             commands::check_for_update,
             commands::install_update,
+            commands::open_studio,
+            commands::scan_create,
+            commands::scan_add_photo,
+            commands::scan_remove_photo,
+            commands::scan_finish,
+            commands::scan_discard,
+            commands::scan_list,
+            commands::open_camera_settings,
+            commands::recon_providers,
+            commands::recon_start,
+            commands::recon_cancel,
+            commands::recon_status,
+            commands::scan_model,
+            commands::scan_set_orientation,
+            commands::bottle_create,
+            commands::bottle_import,
+            commands::bottle_update,
+            commands::bottle_refill,
+            commands::bottle_set_active,
+            commands::bottle_delete,
+            commands::bottle_model,
+            commands::drink_detach_bottle,
+            commands::bottle_set_profile,
         ])
         .setup(|app| {
             // A menu bar utility: no Dock icon, no app switcher entry.
@@ -114,6 +143,10 @@ pub fn run() {
                 update: Mutex::new(None),
             });
             actions::reconcile_autostart(&handle);
+            // Tidy up after a reconstruction cut short by a crash (no job can be running yet).
+            if let Ok(scans) = commands::scans(&handle) {
+                std::thread::spawn(move || scans.recover());
+            }
 
             // Island window, positioned before it's ever shown.
             let win = window::create(&handle)?;
@@ -155,6 +188,8 @@ pub fn run() {
             // Keep running in the tray when windows go away; only explicit
             // quits (which carry an exit code) end the process.
             RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            // Don't leave a reconstruction helper running after Minums quits.
+            RunEvent::Exit => recon::cancel(),
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => {
                 let app = app.clone();

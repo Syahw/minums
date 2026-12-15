@@ -32,6 +32,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let next = MenuItem::with_id(app, "next", "Reminders on", false, None::<&str>)?;
     let quick = MenuItem::with_id(app, "quick", "Log 250 ml", true, None::<&str>)?;
     let dashboard = MenuItem::with_id(app, "dashboard", "Open Dashboard", true, None::<&str>)?;
+    let studio = MenuItem::with_id(app, "studio", "Bottle Studio…", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Hide Island", true, None::<&str>)?;
     let hide_hour = MenuItem::with_id(app, "hide_60", "Hide Island for 1 Hour", true, None::<&str>)?;
     let resume = MenuItem::with_id(app, "resume", "Resume Reminders", false, None::<&str>)?;
@@ -60,6 +61,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<TrayHandles> {
             &PredefinedMenuItem::separator(app)?,
             &quick,
             &dashboard,
+            &studio,
             &PredefinedMenuItem::separator(app)?,
             &pause,
             &resume,
@@ -121,9 +123,10 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "quick" => {
             let amount = lock(&app.state::<AppState>().core).settings.quick_amount_ml;
-            actions::log_drink(app, amount, "water");
+            actions::log_drink(app, amount, "water", true);
         }
         "dashboard" => open_dashboard(app),
+        "studio" => crate::studio::open(app),
         "toggle" => {
             let hidden = lock(&app.state::<AppState>().core).widget_hidden_until.is_some();
             if hidden { actions::show_island(app) } else { actions::hide_island(app, None) }

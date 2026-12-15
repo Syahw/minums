@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Duration, Local};
 
-use crate::db::{Db, DbResult};
+use crate::db::{BottleSource, Db, DbResult};
 use crate::hydration::{self, AchievementInput, day_key, day_of};
 use crate::messages::{Context, MessagePicker};
 use crate::model::*;
@@ -14,6 +14,7 @@ const K_SETTINGS: &str = "settings";
 const K_SCHED: &str = "scheduler";
 const K_LAST_ALIVE: &str = "lastAlive";
 const K_LAST_SUMMARY: &str = "lastSummaryDay";
+const K_ACTIVE_BOTTLE: &str = "activeBottle";
 
 /// Idle seconds after which a "focus session" is considered over.
 const FOCUS_BREAK_SECS: u64 = 5 * 60;
@@ -40,6 +41,12 @@ pub struct Core {
     last_summary_day: Option<String>,
     last_alive_saved: i64,
     last_status: Option<ReminderStatus>,
+}
+
+/// Bottle names: trimmed, at most 60 characters, never empty.
+fn clean_name(name: &str) -> String {
+    let n: String = name.trim().chars().take(60).collect();
+    if n.is_empty() { "My bottle".into() } else { n }
 }
 
 fn ms(t: DateTime<Local>) -> i64 {
@@ -150,6 +157,8 @@ impl Core {
             lifetime: self.db.lifetime().unwrap_or_default(),
             suggested_ml: self.suggested_ml(total, now),
             widget_hidden: self.widget_hidden_until.is_some_and(|u| u > ms(now)),
+            bottles: self.db.bottles().unwrap_or_default(),
+            active_bottle_id: self.active_bottle(),
             platform: platform(),
             version: env!("CARGO_PKG_VERSION"),
         }
@@ -178,12 +187,24 @@ impl Core {
         drink_type: &str,
         now: DateTime<Local>,
     ) -> DbResult<LoggedPayload> {
+        self.log_drink_from(amount_ml, drink_type, true, now)
+    }
+
+    /// Log a drink. With `from_bottle`, it's taken from the active bottle (if any).
+    pub fn log_drink_from(
+        &mut self,
+        amount_ml: u32,
+        drink_type: &str,
+        from_bottle: bool,
+        now: DateTime<Local>,
+    ) -> DbResult<LoggedPayload> {
         let amount_ml = amount_ml.clamp(1, 5_000);
         let day = self.today_key(now);
         let goal = self.settings.daily_goal_ml;
         self.db.record_goal(&day, goal, false)?;
         let before: u32 = self.db.drinks_for_day(&day)?.iter().map(|d| d.amount_ml).sum();
-        let drink = self.db.insert_drink(amount_ml, drink_type, ms(now), &day)?;
+        let bottle = if from_bottle { self.active_bottle() } else { None };
+        let drink = self.db.insert_drink_from(amount_ml, drink_type, ms(now), &day, bottle)?;
         let total = before + amount_ml;
 
         scheduler::on_hydrated(&mut self.sched, &self.settings, ms(now));
@@ -228,6 +249,85 @@ impl Core {
 
     pub fn delete_drink(&mut self, id: i64) -> DbResult<bool> {
         self.db.delete_drink(id)
+    }
+
+    // ── bottles ──────────────────────────────────────────────────────────
+
+    /// The active bottle, if it still exists.
+    pub fn active_bottle(&self) -> Option<i64> {
+        let id: i64 = self.db.get_json(K_ACTIVE_BOTTLE)?;
+        self.db.bottle(id).ok().flatten().map(|b| b.id)
+    }
+
+    pub fn set_active_bottle(&mut self, id: Option<i64>) -> DbResult<()> {
+        let id = match id {
+            Some(i) => self.db.bottle(i)?.map(|b| b.id),
+            None => None,
+        };
+        self.db.set_json(K_ACTIVE_BOTTLE, &id)
+    }
+
+    /// Create a bottle. The first one becomes active, so drinks start counting against it.
+    pub fn create_bottle(
+        &mut self,
+        name: &str,
+        source: &BottleSource,
+        capacity_ml: u32,
+        current_ml: Option<u32>,
+        now: DateTime<Local>,
+    ) -> DbResult<Bottle> {
+        let name = clean_name(name);
+        let capacity = capacity_ml.clamp(50, 5_000);
+        let b = self.db.create_bottle(&name, source, capacity, current_ml.unwrap_or(capacity), ms(now))?;
+        if self.active_bottle().is_none() {
+            self.set_active_bottle(Some(b.id))?;
+        }
+        Ok(b)
+    }
+
+    pub fn update_bottle(
+        &mut self,
+        id: i64,
+        name: Option<&str>,
+        capacity_ml: Option<u32>,
+        current_ml: Option<u32>,
+        now: DateTime<Local>,
+    ) -> DbResult<Option<Bottle>> {
+        let name = name.map(clean_name);
+        self.db.update_bottle(
+            id,
+            name.as_deref(),
+            capacity_ml.map(|c| c.clamp(50, 5_000)),
+            current_ml,
+            ms(now),
+        )
+    }
+
+    pub fn refill_bottle(&mut self, id: i64, now: DateTime<Local>) -> DbResult<Option<Bottle>> {
+        let Some(b) = self.db.bottle(id)? else { return Ok(None) };
+        self.db.update_bottle(id, None, None, Some(b.capacity_ml), ms(now))
+    }
+
+    /// "Not from my bottle": the drink stays, its water goes back.
+    pub fn detach_drink(&mut self, id: i64) -> DbResult<bool> {
+        self.db.detach_drink(id)
+    }
+
+    pub fn set_bottle_profile(&mut self, id: i64, profile: BottleProfile) -> DbResult<bool> {
+        match profile.sanitized() {
+            Some(p) => self.db.set_bottle_profile(id, &p),
+            None => Ok(false),
+        }
+    }
+
+    /// Delete a bottle (its drinks still count). If it was active, none is.
+    pub fn delete_bottle(&mut self, id: i64) -> DbResult<Option<Bottle>> {
+        let was_active = self.active_bottle() == Some(id);
+        let b = self.db.delete_bottle(id)?;
+        if was_active {
+            self.set_active_bottle(None)?;
+        }
+        Ok(b)
     }
 
     /// Returns the previous settings.
@@ -432,6 +532,42 @@ mod tests {
         assert_eq!(snap.week.len(), 7);
         assert!(snap.week[6].met);
         assert!(!snap.reminder.pending);
+    }
+
+    #[test]
+    fn drinks_count_against_the_active_bottle() {
+        let now = at(10, 9, 0);
+        let mut c = core(now);
+        let a = c.create_bottle("  ", &BottleSource::Sample("trail".into()), 750, None, now).unwrap();
+        assert_eq!(a.name, "My bottle");
+        assert_eq!(c.active_bottle(), Some(a.id), "the first bottle becomes active");
+        let b =
+            c.create_bottle("Spare", &BottleSource::Sample("carafe".into()), 500, Some(100), now).unwrap();
+        assert_eq!(c.active_bottle(), Some(a.id), "later bottles don't steal it");
+
+        c.log_drink(250, "water", now).unwrap();
+        c.log_drink_from(300, "water", false, now).unwrap();
+        let snap = c.snapshot(now);
+        assert_eq!(snap.today.total_ml, 550, "intake counts every drink");
+        assert_eq!(snap.bottles.iter().find(|x| x.id == a.id).unwrap().current_ml, 500);
+        assert_eq!(snap.active_bottle_id, Some(a.id));
+
+        // Undo the bottle drink (the last one wasn't from the bottle).
+        c.undo_last(now).unwrap();
+        c.undo_last(now).unwrap();
+        assert_eq!(c.snapshot(now).bottles[0].current_ml, 750);
+
+        c.set_active_bottle(Some(b.id)).unwrap();
+        c.log_drink(250, "water", now).unwrap();
+        assert_eq!(c.db.bottle(b.id).unwrap().unwrap().current_ml, 0, "never below empty");
+        c.refill_bottle(b.id, now).unwrap();
+        assert_eq!(c.db.bottle(b.id).unwrap().unwrap().current_ml, 500);
+        assert_eq!(c.snapshot(now).today.total_ml, 250, "refilling doesn't change intake");
+
+        c.delete_bottle(b.id).unwrap();
+        assert_eq!(c.active_bottle(), None);
+        c.set_active_bottle(Some(999)).unwrap();
+        assert_eq!(c.active_bottle(), None, "unknown bottles can't be activated");
     }
 
     #[test]

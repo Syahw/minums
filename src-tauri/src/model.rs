@@ -44,6 +44,8 @@ pub struct Settings {
     pub daily_summary: bool,
     /// Quietly look for new versions (the only network request Minums makes).
     pub auto_check_updates: bool,
+    /// Show the bottle in use in 3D on the dashboard (off: a flat drawing).
+    pub bottle_3d: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +72,7 @@ impl Default for Settings {
             launch_at_login: false,
             daily_summary: true,
             auto_check_updates: true,
+            bottle_3d: true,
         }
     }
 }
@@ -108,6 +111,57 @@ pub struct Drink {
     pub logged_at: i64,
     /// Hydration day key, `YYYY-MM-DD` (respects `day_start_hour`).
     pub day: String,
+    /// The bottle this drink came from, if any, and how much it took from it
+    /// (less than `amount_ml` when the bottle ran out).
+    pub bottle_id: Option<i64>,
+    pub bottle_ml: u32,
+}
+
+/// A bottle the user owns. Its contents are separate from daily intake.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bottle {
+    pub id: i64,
+    pub name: String,
+    /// sample | scan | import
+    pub kind: String,
+    pub sample_id: Option<String>,
+    pub scan_id: Option<String>,
+    /// For imports: file name under `<app data>/models/`. Not sent to the UI.
+    #[serde(skip)]
+    pub model_file: Option<String>,
+    pub capacity_ml: u32,
+    pub current_ml: u32,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// The shape measured from its 3D model (scans and imports), for 2D drawings.
+    pub profile: Option<BottleProfile>,
+}
+
+/// A bottle's lathe profile in normalised units: `[radius, height]` points,
+/// bottom to top. `cavity` is where water may be drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BottleProfile {
+    pub outline: Vec<[f32; 2]>,
+    pub cavity: Vec<[f32; 2]>,
+    /// The rotation that stood the model up when it was measured (quaternion x, y, z, w).
+    #[serde(default)]
+    pub orientation: Option<[f32; 4]>,
+}
+
+impl BottleProfile {
+    /// Keep only finite points in range, at most 128 of each.
+    pub fn sanitized(mut self) -> Option<Self> {
+        let ok = |p: &[f32; 2]| p.iter().all(|v| v.is_finite() && (0.0..=2.0).contains(v));
+        for v in [&mut self.outline, &mut self.cavity] {
+            v.retain(ok);
+            v.truncate(128);
+        }
+        if self.orientation.is_some_and(|q| !q.iter().all(|v| v.is_finite() && v.abs() <= 1.0001)) {
+            self.orientation = None;
+        }
+        (self.outline.len() >= 2).then_some(self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -190,6 +244,9 @@ pub struct Snapshot {
     pub lifetime: Lifetime,
     pub suggested_ml: u32,
     pub widget_hidden: bool,
+    pub bottles: Vec<Bottle>,
+    /// Drinks are taken from this bottle unless logged as "not from my bottle".
+    pub active_bottle_id: Option<i64>,
     pub platform: &'static str,
     pub version: &'static str,
 }

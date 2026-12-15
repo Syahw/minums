@@ -6,7 +6,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::model::{DayStat, Drink, Lifetime};
+use crate::model::{Bottle, BottleProfile, DayStat, Drink, Lifetime};
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -32,7 +32,56 @@ const MIGRATIONS: &[&str] = &[
         key    TEXT PRIMARY KEY,
         value  TEXT NOT NULL
      );",
+    // v2: bottles. Contents are tracked separately from intake; a drink
+    // remembers how much it took from which bottle so undo can put it back.
+    // Model files live on disk; the table only refers to them.
+    "CREATE TABLE bottles (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        name         TEXT    NOT NULL,
+        kind         TEXT    NOT NULL CHECK (kind IN ('sample', 'scan', 'import')),
+        sample_id    TEXT,
+        scan_id      TEXT,
+        model_file   TEXT,
+        capacity_ml  INTEGER NOT NULL CHECK (capacity_ml BETWEEN 50 AND 5000),
+        current_ml   INTEGER NOT NULL CHECK (current_ml >= 0 AND current_ml <= capacity_ml),
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+     );
+     CREATE UNIQUE INDEX idx_bottles_scan ON bottles(scan_id) WHERE scan_id IS NOT NULL;
+     ALTER TABLE drinks ADD COLUMN bottle_id INTEGER REFERENCES bottles(id) ON DELETE SET NULL;
+     ALTER TABLE drinks ADD COLUMN bottle_ml INTEGER NOT NULL DEFAULT 0 CHECK (bottle_ml >= 0);",
+    // v3: the bottle's measured shape (JSON outline + cavity), so the 2D view
+    // can draw a scanned bottle without loading its 3D model.
+    "ALTER TABLE bottles ADD COLUMN profile TEXT;",
 ];
+
+const BOTTLE_COLS: &str = "id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, created_at, updated_at, profile";
+
+fn bottle_row(r: &rusqlite::Row) -> rusqlite::Result<Bottle> {
+    Ok(Bottle {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        kind: r.get(2)?,
+        sample_id: r.get(3)?,
+        scan_id: r.get(4)?,
+        model_file: r.get(5)?,
+        capacity_ml: r.get(6)?,
+        current_ml: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+        // A malformed shape is just dropped (the UI then measures it again).
+        profile: r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str(&s).ok()),
+    })
+}
+
+/// What a new bottle is made from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BottleSource {
+    Sample(String),
+    Scan(String),
+    /// A model file stored under the app's `models/` folder.
+    Import(String),
+}
 
 pub struct Db {
     conn: Connection,
@@ -92,21 +141,72 @@ impl Db {
         logged_at: i64,
         day: &str,
     ) -> DbResult<Drink> {
-        self.conn.execute(
-            "INSERT INTO drinks(amount_ml, drink_type, logged_at, day) VALUES (?1, ?2, ?3, ?4)",
-            params![amount_ml, drink_type, logged_at, day],
+        self.insert_drink_from(amount_ml, drink_type, logged_at, day, None)
+    }
+
+    /// Log a drink, taking up to `amount_ml` from `bottle` (never below empty),
+    /// in one transaction so intake and contents can't drift apart.
+    pub fn insert_drink_from(
+        &self,
+        amount_ml: u32,
+        drink_type: &str,
+        logged_at: i64,
+        day: &str,
+        bottle: Option<i64>,
+    ) -> DbResult<Drink> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut taken = 0u32;
+        let mut bottle_id = None;
+        if let Some(id) = bottle
+            && let Some(current) = tx
+                .query_row("SELECT current_ml FROM bottles WHERE id = ?1", [id], |r| r.get::<_, u32>(0))
+                .optional()?
+        {
+            taken = amount_ml.min(current);
+            bottle_id = Some(id);
+            tx.execute(
+                "UPDATE bottles SET current_ml = current_ml - ?1, updated_at = ?2 WHERE id = ?3",
+                params![taken, logged_at, id],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO drinks(amount_ml, drink_type, logged_at, day, bottle_id, bottle_ml)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![amount_ml, drink_type, logged_at, day, bottle_id, taken],
         )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
         Ok(Drink {
-            id: self.conn.last_insert_rowid(),
+            id,
             amount_ml,
             drink_type: drink_type.into(),
             logged_at,
             day: day.into(),
+            bottle_id,
+            bottle_ml: taken,
         })
     }
 
+    /// Delete a drink and return what it took to its bottle (capped at capacity).
     pub fn delete_drink(&self, id: i64) -> DbResult<bool> {
-        Ok(self.conn.execute("DELETE FROM drinks WHERE id = ?1", [id])? > 0)
+        let tx = self.conn.unchecked_transaction()?;
+        let taken: Option<(Option<i64>, u32)> = tx
+            .query_row("SELECT bottle_id, bottle_ml FROM drinks WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let Some((bottle, ml)) = taken else { return Ok(false) };
+        if let Some(b) = bottle
+            && ml > 0
+        {
+            tx.execute(
+                "UPDATE bottles SET current_ml = MIN(capacity_ml, current_ml + ?1) WHERE id = ?2",
+                params![ml, b],
+            )?;
+        }
+        tx.execute("DELETE FROM drinks WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn last_drink_id(&self, day: &str) -> DbResult<Option<i64>> {
@@ -121,7 +221,7 @@ impl Db {
 
     pub fn drinks_for_day(&self, day: &str) -> DbResult<Vec<Drink>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, amount_ml, drink_type, logged_at, day FROM drinks
+            "SELECT id, amount_ml, drink_type, logged_at, day, bottle_id, bottle_ml FROM drinks
              WHERE day = ?1 ORDER BY logged_at ASC, id ASC",
         )?;
         let rows = stmt.query_map([day], |r| {
@@ -131,6 +231,8 @@ impl Db {
                 drink_type: r.get(2)?,
                 logged_at: r.get(3)?,
                 day: r.get(4)?,
+                bottle_id: r.get(5)?,
+                bottle_ml: r.get(6)?,
             })
         })?;
         rows.collect()
@@ -186,6 +288,107 @@ impl Db {
         )
     }
 
+    // ── bottles ──────────────────────────────────────────────────────────
+
+    pub fn bottles(&self) -> DbResult<Vec<Bottle>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!("SELECT {BOTTLE_COLS} FROM bottles ORDER BY created_at, id"))?;
+        let rows = stmt.query_map([], bottle_row)?;
+        rows.collect()
+    }
+
+    pub fn bottle(&self, id: i64) -> DbResult<Option<Bottle>> {
+        self.conn
+            .query_row(&format!("SELECT {BOTTLE_COLS} FROM bottles WHERE id = ?1"), [id], bottle_row)
+            .optional()
+    }
+
+    /// Create a bottle. A scan has at most one bottle: asking again returns it.
+    pub fn create_bottle(
+        &self,
+        name: &str,
+        source: &BottleSource,
+        capacity_ml: u32,
+        current_ml: u32,
+        now: i64,
+    ) -> DbResult<Bottle> {
+        if let BottleSource::Scan(scan) = source
+            && let Some(b) = self
+                .conn
+                .query_row(
+                    &format!("SELECT {BOTTLE_COLS} FROM bottles WHERE scan_id = ?1"),
+                    [scan],
+                    bottle_row,
+                )
+                .optional()?
+        {
+            return Ok(b);
+        }
+        let (kind, sample, scan, file) = match source {
+            BottleSource::Sample(s) => ("sample", Some(s), None, None),
+            BottleSource::Scan(s) => ("scan", None, Some(s), None),
+            BottleSource::Import(f) => ("import", None, None, Some(f)),
+        };
+        self.conn.execute(
+            "INSERT INTO bottles(name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![name, kind, sample, scan, file, capacity_ml, current_ml.min(capacity_ml), now],
+        )?;
+        Ok(self.bottle(self.conn.last_insert_rowid())?.expect("just inserted"))
+    }
+
+    /// Change name, capacity and/or contents. Contents are clamped to the capacity.
+    pub fn update_bottle(
+        &self,
+        id: i64,
+        name: Option<&str>,
+        capacity_ml: Option<u32>,
+        current_ml: Option<u32>,
+        now: i64,
+    ) -> DbResult<Option<Bottle>> {
+        let Some(b) = self.bottle(id)? else { return Ok(None) };
+        let capacity = capacity_ml.unwrap_or(b.capacity_ml);
+        let current = current_ml.unwrap_or(b.current_ml).min(capacity);
+        self.conn.execute(
+            "UPDATE bottles SET name = ?1, capacity_ml = ?2, current_ml = ?3, updated_at = ?4 WHERE id = ?5",
+            params![name.unwrap_or(&b.name), capacity, current, now, id],
+        )?;
+        self.bottle(id)
+    }
+
+    pub fn set_bottle_profile(&self, id: i64, profile: &BottleProfile) -> DbResult<bool> {
+        let json = serde_json::to_string(profile).unwrap_or_else(|_| "null".into());
+        Ok(self.conn.execute("UPDATE bottles SET profile = ?1 WHERE id = ?2", params![json, id])? > 0)
+    }
+
+    /// "Not from my bottle": unlink a drink and return what it took. It still counts as intake.
+    pub fn detach_drink(&self, id: i64) -> DbResult<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let taken: Option<(Option<i64>, u32)> = tx
+            .query_row("SELECT bottle_id, bottle_ml FROM drinks WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let Some((Some(bottle), ml)) = taken else { return Ok(false) };
+        tx.execute(
+            "UPDATE bottles SET current_ml = MIN(capacity_ml, current_ml + ?1) WHERE id = ?2",
+            params![ml, bottle],
+        )?;
+        tx.execute("UPDATE drinks SET bottle_id = NULL, bottle_ml = 0 WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Delete a bottle; its drinks stay (they count towards intake) but forget it.
+    pub fn delete_bottle(&self, id: i64) -> DbResult<Option<Bottle>> {
+        let b = self.bottle(id)?;
+        if b.is_some() {
+            self.conn.execute("DELETE FROM bottles WHERE id = ?1", [id])?;
+        }
+        Ok(b)
+    }
+
     // ── achievements ─────────────────────────────────────────────────────
 
     pub fn achievements(&self) -> DbResult<Vec<(String, i64)>> {
@@ -236,6 +439,104 @@ mod tests {
         assert!(db.unlock("first_sip", 5).unwrap());
         assert!(!db.unlock("first_sip", 6).unwrap());
         assert_eq!(db.achievements().unwrap(), vec![("first_sip".into(), 5)]);
+    }
+
+    #[test]
+    fn drinks_take_from_the_bottle_and_undo_puts_it_back() {
+        let db = Db::in_memory().unwrap();
+        let b = db.create_bottle("Trail", &BottleSource::Sample("trail".into()), 750, 500, 0).unwrap();
+        let d1 = db.insert_drink_from(200, "water", 1, "d", Some(b.id)).unwrap();
+        assert_eq!((d1.bottle_id, d1.bottle_ml), (Some(b.id), 200));
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 300);
+
+        // More than is left: intake counts it all, the bottle stops at empty.
+        let d2 = db.insert_drink_from(450, "water", 2, "d", Some(b.id)).unwrap();
+        assert_eq!(d2.bottle_ml, 300);
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 0);
+        assert_eq!(db.lifetime().unwrap().total_ml, 650);
+
+        // Not from the bottle.
+        let d3 = db.insert_drink_from(100, "water", 3, "d", None).unwrap();
+        assert_eq!((d3.bottle_id, d3.bottle_ml), (None, 0));
+
+        assert!(db.delete_drink(d2.id).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 300);
+
+        // A refill in between: undo never overfills.
+        db.update_bottle(b.id, None, None, Some(700), 4).unwrap();
+        assert!(db.delete_drink(d1.id).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 750);
+        assert!(!db.delete_drink(d1.id).unwrap());
+    }
+
+    #[test]
+    fn not_from_my_bottle() {
+        let db = Db::in_memory().unwrap();
+        let b = db.create_bottle("B", &BottleSource::Sample("trail".into()), 500, 500, 0).unwrap();
+        let d = db.insert_drink_from(200, "water", 1, "d", Some(b.id)).unwrap();
+        assert!(db.detach_drink(d.id).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 500);
+        let after = &db.drinks_for_day("d").unwrap()[0];
+        assert_eq!(
+            (after.amount_ml, after.bottle_id, after.bottle_ml),
+            (200, None, 0),
+            "still counts as intake"
+        );
+        assert!(!db.detach_drink(d.id).unwrap(), "nothing left to detach");
+        // Deleting it afterwards mustn't give the water back twice.
+        db.delete_drink(d.id).unwrap();
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().current_ml, 500);
+    }
+
+    #[test]
+    fn stores_the_measured_shape() {
+        let db = Db::in_memory().unwrap();
+        let b = db.create_bottle("S", &BottleSource::Scan("s1".into()), 500, 0, 0).unwrap();
+        assert_eq!(b.profile, None);
+        let p = BottleProfile {
+            outline: vec![[0.3, 0.0], [0.3, 1.0]],
+            cavity: vec![[0.25, 0.05], [0.25, 0.9]],
+            orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        };
+        assert!(db.set_bottle_profile(b.id, &p).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().profile, Some(p));
+    }
+
+    #[test]
+    fn bottles_crud_and_constraints() {
+        let db = Db::in_memory().unwrap();
+        let s = db.create_bottle("Scan", &BottleSource::Scan("20261215-1".into()), 600, 9999, 1).unwrap();
+        assert_eq!(s.current_ml, 600, "contents are clamped to capacity");
+        let again = db.create_bottle("Other", &BottleSource::Scan("20261215-1".into()), 900, 0, 2).unwrap();
+        assert_eq!(again.id, s.id, "one bottle per scan");
+
+        let u = db.update_bottle(s.id, Some("Mine"), Some(400), None, 3).unwrap().unwrap();
+        assert_eq!((u.name.as_str(), u.capacity_ml, u.current_ml), ("Mine", 400, 400));
+        assert!(db.update_bottle(s.id, None, Some(10), None, 4).is_err(), "capacity has a lower bound");
+
+        let d = db.insert_drink_from(100, "water", 5, "d", Some(s.id)).unwrap();
+        db.delete_bottle(s.id).unwrap();
+        assert!(db.bottles().unwrap().is_empty());
+        // The drink still counts and forgets the bottle; undoing it is still fine.
+        assert_eq!(db.drinks_for_day("d").unwrap()[0].bottle_id, None);
+        assert!(db.delete_drink(d.id).unwrap());
+    }
+
+    #[test]
+    fn migrates_a_v1_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        // (Every later migration runs from here, as on a real v1 install.)
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO drinks(amount_ml, drink_type, logged_at, day) VALUES (250, 'water', 1, 'd')",
+            [],
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let d = &db.drinks_for_day("d").unwrap()[0];
+        assert_eq!((d.amount_ml, d.bottle_id, d.bottle_ml), (250, None, 0));
+        assert!(db.bottles().unwrap().is_empty());
     }
 
     #[test]

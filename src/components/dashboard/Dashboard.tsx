@@ -4,7 +4,7 @@ import { achievementById } from "../../lib/achievements";
 import { fmtDayLong, progress } from "../../lib/format";
 import { call, collapse, installUpdate, setState, useStore, type Tab } from "../../lib/store";
 import { Droplet } from "../ui/Droplet";
-import { ChevronUp, EyeOffIcon } from "../ui/Icons";
+import { BottleIcon, ChevronUp, EyeOffIcon } from "../ui/Icons";
 import { Medal } from "../ui/Medal";
 import { Segmented } from "../ui/Controls";
 import { AwardsTab } from "./AwardsTab";
@@ -49,6 +49,14 @@ export function Dashboard() {
           <div className="text-fg-3 text-[11px]">{fmtDayLong(snap.today.day)}</div>
         </div>
         <div className="ml-auto flex items-center">
+          <button
+            className="icon-btn"
+            onClick={() => void call((b) => b.openStudio())}
+            aria-label="Open Bottle Studio"
+            title="Bottle Studio"
+          >
+            <BottleIcon size={15} />
+          </button>
           <button
             className="icon-btn"
             onClick={() => void call((b) => b.hideIsland(60))}

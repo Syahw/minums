@@ -24,7 +24,7 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 | `hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
 | `scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
 | `messages.rs` | Context-aware copy with a no-repeat rotation |
-| `db.rs` | Schema migrations (`PRAGMA user_version`), drinks, per-day goals, achievements, key/value store |
+| `db.rs` | Schema migrations (`PRAGMA user_version`, now v2), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), key/value store |
 | `core.rs` | Business operations plus the heartbeat (`Core::tick`); no Tauri |
 | `actions.rs` | Side effects shared by commands, the tray and the heartbeat: mutate `Core`, then emit events |
 | `commands.rs` | IPC surface (all `async`, so they run off the main thread) |
@@ -34,6 +34,10 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 | `updater.rs` | Signed self-updates: check, download, verify, install, relaunch; tray menu entry; background checks |
 | `sound.rs` | Reminder chime (`afplay` on macOS, `MessageBeep` on Windows) |
 | `idle.rs` | System idle time via CoreGraphics on macOS and `GetLastInputInfo` on Windows |
+| `studio.rs` | The Bottle Studio window: normal, focusable, created on demand and destroyed on close; allows the camera, nothing else |
+| `recon.rs` | 3D reconstruction: `ReconstructionProvider` trait, the Apple Object Capture sidecar provider, line-protocol parsing, failure advice, the single background job. Tauri-free, unit-tested with a fake provider |
+| `helpers/reconstruct/main.swift` | `minums-reconstruct`, the Object Capture sidecar (macOS): probe, reconstruction, OBJ → GLB. Exits by itself if Minums dies (parent-pid watchdog). Built by `build.rs` (per architecture, plus a `lipo` universal), bundled via `tauri.macos.conf.json` |
+| `scan.rs` | Scanner photo sets on disk (`<app data>/scans/<id>/`): validated ids and names, atomic writes, manifest, draft cleanup, startup recovery of interrupted jobs. No Tauri dependency, unit-tested |
 
 ### Data model
 
@@ -112,9 +116,18 @@ lib/
 components/
   island/          Island (shell + frame sync), CompactView, ActionView,
                    LoggedView, SummaryView, geometry.ts
-  dashboard/       Dashboard, TodayTab, Timeline, AwardsTab, SettingsTab
+  dashboard/       Dashboard, TodayTab, ActiveBottle (bottle in use, 3D or flat), Timeline, AwardsTab, SettingsTab
   ui/              Droplet, WaterGlass, Medal, Burst, ProgressBar, Controls, Icons
+  bottle/          BottleViewer (lazy, WebGL), BottleSilhouette (2D fallback)
+bottle3d/          3D engine, no React: profile math, samples, materials,
+                   procedural water, GLB validation and loading, BottleScene
+scanner/           scan session, no React UI: camera, image decoding, quality
+                   checks, live guidance, capture plan, photo-set storage bridge
+studio/            Bottle Studio window (second Vite entry, `studio.html`);
+                   scan/ holds the scanner screens
 ```
+
+**3D bottles:** three.js is loaded only by the Bottle Studio, as one lazy chunk, so the island never downloads it. `BottleScene` renders on demand: it draws frames only while the controls are damping, the turntable is on or the water is still moving, then stops. It never renders while the document is hidden or the canvas is off-screen. Each viewer owns one WebGL context, released with `forceContextLoss` on unmount. The scanner replaces the viewer while open, so the camera and WebGL never run together; its camera and preview analysis stop as soon as the capture step unmounts. See [3D_SCAN_PLAN.md](3D_SCAN_PLAN.md) for the full 3D Scan roadmap.
 
 **Performance:** continuous animations (the droplet's wave) only run while something is happening, such as a pending reminder or the few seconds after a drink. The idle island is static, so it costs effectively no CPU. `prefers-reduced-motion` is respected by both CSS and Motion.
 

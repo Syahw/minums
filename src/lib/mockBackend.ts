@@ -6,6 +6,7 @@
 import { ACHIEVEMENTS } from "./achievements";
 import type { Backend, BackendEvents } from "./backend";
 import type {
+  Bottle,
   DailySummary,
   DayStat,
   Drink,
@@ -42,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailySummary: true,
   reminderSound: true,
   autoCheckUpdates: true,
+  bottle3d: true,
 };
 
 interface MockState {
@@ -54,6 +56,9 @@ interface MockState {
   pending: boolean;
   snoozedUntil: number | null;
   pausedUntil: number | null;
+  bottles: Bottle[];
+  activeBottleId: number | null;
+  nextBottleId: number;
 }
 
 const MESSAGES = [
@@ -82,6 +87,9 @@ function load(): MockState {
     if (raw) {
       const s = JSON.parse(raw) as MockState;
       s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
+      s.bottles ??= [];
+      s.activeBottleId ??= null;
+      s.nextBottleId ??= 1;
       return s;
     }
   } catch {
@@ -97,6 +105,9 @@ function load(): MockState {
     pending: false,
     snoozedUntil: null,
     pausedUntil: null,
+    bottles: [],
+    activeBottleId: null,
+    nextBottleId: 1,
   };
 }
 
@@ -212,6 +223,8 @@ export function createMockBackend(): Backend {
       },
       suggestedMl: remaining === 0 ? 150 : Math.min(400, Math.max(100, Math.round(remaining / 6 / 50) * 50)),
       widgetHidden: false,
+      bottles: st.bottles,
+      activeBottleId: st.bottles.some((b) => b.id === st.activeBottleId) ? st.activeBottleId : null,
       platform: "web",
       version: "0.1.0-web",
     };
@@ -264,15 +277,112 @@ export function createMockBackend(): Backend {
     if (now >= st.nextDueAt) remind();
   }, 5000);
 
+  // Undoing a drink returns what it took to its bottle (never overfilling).
+  const giveBack = (d: Drink) => {
+    const b = st.bottles.find((x) => x.id === d.bottleId);
+    if (b && d.bottleMl) b.currentMl = Math.min(b.capacityMl, b.currentMl + d.bottleMl);
+  };
+  const clampName = (n: string) => n.trim().slice(0, 60) || "My bottle";
+  const findBottle = (id: number) => {
+    const b = st.bottles.find((x) => x.id === id);
+    if (!b) throw new Error("That bottle no longer exists");
+    return b;
+  };
+  // Imported models are kept in memory only (localStorage is too small for them).
+  const importedModels = new Map<number, ArrayBuffer>();
+  const addBottle = (b: Omit<Bottle, "id" | "createdAt" | "updatedAt">): Bottle => {
+    const now = Date.now();
+    const bottle: Bottle = { ...b, id: st.nextBottleId++, createdAt: now, updatedAt: now };
+    st.bottles.push(bottle);
+    if (!st.bottles.some((x) => x.id === st.activeBottleId)) st.activeBottleId = bottle.id;
+    save();
+    emit();
+    return bottle;
+  };
+
   const api: Backend = {
     isNative: false,
+    async createBottle(nb) {
+      const existing = nb.scanId ? st.bottles.find((b) => b.scanId === nb.scanId) : undefined;
+      if (existing) return existing;
+      const capacityMl = Math.max(50, Math.min(5000, Math.round(nb.capacityMl)));
+      return addBottle({
+        name: clampName(nb.name),
+        kind: nb.scanId ? "scan" : "sample",
+        sampleId: nb.sampleId ?? null,
+        scanId: nb.scanId ?? null,
+        capacityMl,
+        currentMl: Math.min(capacityMl, nb.currentMl ?? capacityMl),
+        profile: null,
+      });
+    },
+    async importBottle(name, glb) {
+      const b = addBottle({ name: clampName(name), kind: "import", sampleId: null, scanId: null, capacityMl: 750, currentMl: 750, profile: null });
+      importedModels.set(b.id, glb);
+      return b;
+    },
+    async updateBottle(id, patch) {
+      const b = findBottle(id);
+      if (patch.name !== undefined) b.name = clampName(patch.name);
+      if (patch.capacityMl !== undefined) b.capacityMl = Math.max(50, Math.min(5000, Math.round(patch.capacityMl)));
+      if (patch.currentMl !== undefined) b.currentMl = Math.round(patch.currentMl);
+      b.currentMl = Math.max(0, Math.min(b.capacityMl, b.currentMl));
+      b.updatedAt = Date.now();
+      save();
+      emit();
+      return { ...b };
+    },
+    async refillBottle(id) {
+      return api.updateBottle(id, { currentMl: findBottle(id).capacityMl });
+    },
+    async setActiveBottle(id) {
+      st.activeBottleId = id !== null && st.bottles.some((b) => b.id === id) ? id : null;
+      save();
+      emit();
+    },
+    async deleteBottle(id) {
+      st.bottles = st.bottles.filter((b) => b.id !== id);
+      st.drinks.forEach((d) => {
+        if (d.bottleId === id) d.bottleId = null;
+      });
+      if (st.activeBottleId === id) st.activeBottleId = null;
+      importedModels.delete(id);
+      save();
+      emit();
+    },
+    async setBottleProfile(id, profile) {
+      findBottle(id).profile = profile;
+      save();
+      emit();
+    },
+    async detachDrink(id) {
+      const d = st.drinks.find((x) => x.id === id);
+      if (!d || d.bottleId == null) return false;
+      giveBack(d);
+      d.bottleId = null;
+      d.bottleMl = 0;
+      save();
+      emit();
+      return true;
+    },
+    async bottleModel(id) {
+      const m = importedModels.get(id);
+      if (!m) throw new Error("The browser preview keeps imported models only until the page reloads.");
+      return m;
+    },
     getSnapshot: async () => snapshot(),
-    async logDrink(amountMl, drinkType = "water") {
+    async logDrink(amountMl, drinkType = "water", fromBottle = true) {
       const now = Date.now();
       const day = today();
       st.goals[day] ??= st.settings.dailyGoalMl;
       const before = st.drinks.filter((d) => d.day === day).reduce((a, d) => a + d.amountMl, 0);
-      const drink: Drink = { id: st.nextId++, amountMl, drinkType, loggedAt: now, day };
+      const bottle = fromBottle ? st.bottles.find((b) => b.id === st.activeBottleId) : undefined;
+      const taken = bottle ? Math.min(amountMl, bottle.currentMl) : 0;
+      if (bottle) {
+        bottle.currentMl -= taken;
+        bottle.updatedAt = now;
+      }
+      const drink: Drink = { id: st.nextId++, amountMl, drinkType, loggedAt: now, day, bottleId: bottle?.id ?? null, bottleMl: taken };
       st.drinks.push(drink);
       hydrated();
       const total = before + amountMl;
@@ -313,12 +423,15 @@ export function createMockBackend(): Backend {
       const t = today();
       const idx = st.drinks.map((d) => d.day).lastIndexOf(t);
       if (idx < 0) return false;
+      giveBack(st.drinks[idx]);
       st.drinks.splice(idx, 1);
       save();
       emit();
       return true;
     },
     async deleteDrink(id) {
+      const d = st.drinks.find((x) => x.id === id);
+      if (d) giveBack(d);
       const before = st.drinks.length;
       st.drinks = st.drinks.filter((d) => d.id !== id);
       save();
@@ -376,6 +489,9 @@ export function createMockBackend(): Backend {
       }
       handlers.update({ state: "installing" });
     },
+    openStudio: async () => {
+      window.open("/studio.html", "minums-studio");
+    },
     startDragging: async () => {},
     async subscribe(h) {
       subscribers.add(h);
@@ -389,6 +505,7 @@ export function createMockBackend(): Backend {
 
   // Dev helpers for exploring states from the browser console / dev bar.
   (window as unknown as { minums: object }).minums = {
+    backend: api,
     remind,
     summary: () => handlers.summary(summary()),
     update() {
@@ -402,7 +519,7 @@ export function createMockBackend(): Backend {
         const [y, m, d] = day.split("-").map(Number);
         const amounts = i === 4 ? [300, 250, 400] : [350, 300, 250, 400, 300, 250, 300];
         amounts.forEach((a, j) =>
-          st.drinks.push({ id: st.nextId++, amountMl: a, drinkType: "water", loggedAt: new Date(y, m - 1, d, 9 + j * 2).getTime(), day }),
+          st.drinks.push({ id: st.nextId++, amountMl: a, drinkType: "water", loggedAt: new Date(y, m - 1, d, 9 + j * 2).getTime(), day, bottleId: null, bottleMl: 0 }),
         );
       }
       save();

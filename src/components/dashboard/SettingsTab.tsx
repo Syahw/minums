@@ -123,6 +123,9 @@ export function SettingsTab() {
         <Row label="Daily summary" hint="A short wrap-up when your active hours end.">
           <Toggle label="Daily summary" checked={s.dailySummary} onChange={(v) => update({ dailySummary: v })} />
         </Row>
+        <Row label="3D bottle" hint="Show the bottle in use in 3D on the dashboard. Off draws it flat and uses less power.">
+          <Toggle label="3D bottle" checked={s.bottle3d} onChange={(v) => update({ bottle3d: v })} />
+        </Row>
         <Row label="Appearance">
           <Segmented
             size="sm"

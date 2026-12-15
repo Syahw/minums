@@ -3,10 +3,12 @@ import { useState } from "react";
 import { useNow } from "../../hooks/useNow";
 import { fmtIn, fmtMl, fmtTime, fmtWhen, pct, weekdayInitial } from "../../lib/format";
 import { call, getState, useStore } from "../../lib/store";
-import type { Snapshot } from "../../lib/types";
+import type { Bottle, Snapshot } from "../../lib/types";
 import { Ring } from "../island/SummaryView";
-import { BellIcon, BellOffIcon, DropIcon, FlameIcon, MoonIcon, PauseIcon, PlusIcon, SnoozeIcon, UndoIcon, XIcon } from "../ui/Icons";
+import { Segmented } from "../ui/Controls";
+import { BellIcon, BellOffIcon, BottleIcon, DropIcon, ExpandIcon, FlameIcon, MoonIcon, PauseIcon, PlusIcon, SnoozeIcon, UndoIcon, XIcon } from "../ui/Icons";
 import { WaterGlass } from "../ui/WaterGlass";
+import { ActiveBottle } from "./ActiveBottle";
 import { Timeline } from "./Timeline";
 
 export function TodayTab() {
@@ -16,7 +18,7 @@ export function TodayTab() {
   return (
     <div className="flex flex-col gap-3">
       <Hero snap={snap} pourKey={loggedKey} />
-      <QuickAdd />
+      <QuickAdd bottle={activeBottle(snap)} />
       <ReminderCard snap={snap} />
       <Timeline snap={snap} />
       <WeekStreak snap={snap} />
@@ -25,14 +27,22 @@ export function TodayTab() {
   );
 }
 
+export const activeBottle = (snap: Snapshot) => snap.bottles.find((b) => b.id === snap.activeBottleId) ?? null;
+
 function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
   const { totalMl, goalMl } = snap.today;
   const remaining = Math.max(0, goalMl - totalMl);
   const done = totalMl >= goalMl;
+  const bottle = activeBottle(snap);
   return (
     <section className="flex items-center gap-5 px-1 pt-1">
       <div className="pl-4">
-        <WaterGlass ratio={totalMl / goalMl} pourKey={pourKey} width={100} />
+        {bottle ? (
+          // Not a button: in 3D, dragging turns the bottle. The Studio opens from the bottle line.
+          <ActiveBottle bottle={bottle} use3d={snap.settings.bottle3d} />
+        ) : (
+          <WaterGlass ratio={totalMl / goalMl} pourKey={pourKey} width={100} />
+        )}
       </div>
       <div className="min-w-0 flex-1">
         <div className="num flex items-baseline gap-1">
@@ -59,7 +69,9 @@ function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
             {pct(totalMl, goalMl)}%
           </span>
           <span className="text-fg-2 num text-[12px]">{done ? "Goal reached 🎉" : `${fmtMl(remaining)} ml to go`}</span>
+          {bottle && <Ring value={totalMl / goalMl} size={16} stroke={2.6} done={done} />}
         </div>
+        {bottle && <BottleLine bottle={bottle} />}
         {snap.streak.current > 0 && (
           <div className="text-fg-2 num mt-2 flex items-center gap-1 text-[12px]">
             <FlameIcon size={13} className="text-warm" />
@@ -71,11 +83,44 @@ function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
   );
 }
 
+/** The bottle in use: what's left, and Refill (which never changes intake). */
+function BottleLine({ bottle }: { bottle: Bottle }) {
+  const full = bottle.currentMl >= bottle.capacityMl;
+  const empty = bottle.currentMl <= 0;
+  return (
+    <div className="mt-2.5 flex items-center gap-1.5">
+      <BottleIcon size={13} className="text-fg-3 shrink-0" />
+      <span className="text-fg-2 num min-w-0 truncate text-[12px]" title={bottle.name}>
+        <span className="text-fg font-medium">{fmtMl(bottle.currentMl)}</span> of {fmtMl(bottle.capacityMl)} ml left
+      </span>
+      <button
+        className="ghost h-6! px-2! shrink-0"
+        style={empty ? { color: "var(--aqua)" } : undefined}
+        disabled={full}
+        onClick={() => void call((b) => b.refillBottle(bottle.id))}
+        title={full ? "The bottle is full" : `Refill ${bottle.name}`}
+      >
+        <DropIcon size={12} /> Refill
+      </button>
+      <button
+        className="icon-btn h-6! w-6! shrink-0"
+        onClick={() => void call((b) => b.openStudio())}
+        title={`Open ${bottle.name} in Bottle Studio`}
+        aria-label={`Open ${bottle.name} in Bottle Studio`}
+      >
+        <ExpandIcon size={12} />
+      </button>
+    </div>
+  );
+}
+
 const PRESETS = [100, 200, 300];
 
-function QuickAdd() {
+function QuickAdd({ bottle }: { bottle: Bottle | null }) {
   const [custom, setCustom] = useState("");
-  const add = (ml: number) => void call((b) => b.logDrink(ml));
+  // Where the next drinks come from. Resets to the bottle each time the dashboard opens.
+  const [fromBottle, setFromBottle] = useState(true);
+  const add = (ml: number) => void call((b) => b.logDrink(ml, "water", bottle ? fromBottle : false));
   const submit = () => {
     const ml = Math.round(Number(custom));
     if (Number.isFinite(ml) && ml >= 10 && ml <= 3000) {
@@ -84,38 +129,55 @@ function QuickAdd() {
     }
   };
   return (
-    <section className="flex gap-2" aria-label="Log a drink">
-      {PRESETS.map((ml) => (
-        <button key={ml} className="chip num flex-1" onClick={() => add(ml)} aria-label={`Log ${ml} ml`}>
-          +{ml}
-        </button>
-      ))}
-      <form
-        className="field flex w-[124px] shrink-0 items-center gap-1 pr-[3px]! pl-2.5! h-8!"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <input
-          aria-label="Custom amount in ml"
-          className="num w-full min-w-0 bg-transparent text-[13px] outline-none"
-          inputMode="numeric"
-          placeholder="Custom"
-          value={custom}
-          onChange={(e) => setCustom(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-        />
-        <span className="text-fg-3 text-[11px]">ml</span>
-        <button
-          type="submit"
-          className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full disabled:opacity-40"
-          style={{ background: "var(--aqua)", color: "var(--on-accent)" }}
-          disabled={!custom}
-          aria-label="Add custom amount"
+    <section className="flex flex-col gap-1.5" aria-label="Log a drink">
+      {bottle && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-fg-3 text-[11.5px]">{fromBottle ? `Taken from ${bottle.name}` : "Not from your bottle"}</span>
+          <Segmented
+            size="sm"
+            label="Where the drink comes from"
+            value={fromBottle ? "bottle" : "other"}
+            options={[
+              { value: "bottle", label: "Bottle" },
+              { value: "other", label: "Other" },
+            ]}
+            onChange={(v) => setFromBottle(v === "bottle")}
+          />
+        </div>
+      )}
+      <div className="flex gap-2">
+        {PRESETS.map((ml) => (
+          <button key={ml} className="chip num flex-1" onClick={() => add(ml)} aria-label={`Log ${ml} ml`}>
+            +{ml}
+          </button>
+        ))}
+        <form
+          className="field flex w-[124px] shrink-0 items-center gap-1 pr-[3px]! pl-2.5! h-8!"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
         >
-          <PlusIcon size={14} strokeWidth={2.4} />
-        </button>
-      </form>
+          <input
+            aria-label="Custom amount in ml"
+            className="num w-full min-w-0 bg-transparent text-[13px] outline-none"
+            inputMode="numeric"
+            placeholder="Custom"
+            value={custom}
+            onChange={(e) => setCustom(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+          />
+          <span className="text-fg-3 text-[11px]">ml</span>
+          <button
+            type="submit"
+            className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full disabled:opacity-40"
+            style={{ background: "var(--aqua)", color: "var(--on-accent)" }}
+            disabled={!custom}
+            aria-label="Add custom amount"
+          >
+            <PlusIcon size={14} strokeWidth={2.4} />
+          </button>
+        </form>
+      </div>
     </section>
   );
 }
@@ -233,6 +295,7 @@ function WeekStreak({ snap }: { snap: Snapshot }) {
 
 function History({ snap }: { snap: Snapshot }) {
   const drinks = [...snap.today.drinks].reverse();
+  const bottleName = (id: number | null) => snap.bottles.find((b) => b.id === id)?.name;
   return (
     <section className="panel px-1.5 pt-2 pb-1.5">
       <div className="flex items-center justify-between pr-0.5 pl-2">
@@ -262,8 +325,24 @@ function History({ snap }: { snap: Snapshot }) {
               >
                 <DropIcon size={14} className="text-aqua shrink-0" />
                 <span className="num text-[13px] font-semibold">{fmtMl(d.amountMl)} ml</span>
-                <span className="text-fg-3 text-[11.5px] capitalize">{d.drinkType}</span>
-                <span className="text-fg-3 num ml-auto text-[12px]">{fmtTime(d.loggedAt)}</span>
+                {d.bottleId != null && bottleName(d.bottleId) ? (
+                  <span className="text-fg-3 flex min-w-0 items-center gap-1 text-[11.5px]" title={`${fmtMl(d.bottleMl)} ml taken from ${bottleName(d.bottleId)}`}>
+                    <BottleIcon size={11} className="shrink-0" />
+                    <span className="truncate">{bottleName(d.bottleId)}</span>
+                  </span>
+                ) : (
+                  <span className="text-fg-3 text-[11.5px] capitalize">{d.drinkType}</span>
+                )}
+                <span className="text-fg-3 num ml-auto shrink-0 text-[12px]">{fmtTime(d.loggedAt)}</span>
+                {d.bottleId != null && (
+                  <button
+                    className="ghost h-6! shrink-0 px-2! text-[11px]! opacity-0 group-hover:opacity-100 focus:opacity-100"
+                    onClick={() => void call((b) => b.detachDrink(d.id))}
+                    title="This drink still counts; its water goes back into the bottle"
+                  >
+                    Not from bottle
+                  </button>
+                )}
                 <button
                   className="icon-btn h-6! w-6! opacity-0 group-hover:opacity-100 focus:opacity-100"
                   onClick={() => void call((b) => b.deleteDrink(d.id))}

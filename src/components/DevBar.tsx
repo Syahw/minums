@@ -25,6 +25,7 @@ export function DevBar() {
       >
         Theme
       </button>
+      <button className={btn} onClick={() => void getState().backend?.openStudio()}>Studio</button>
       <button className={btn} onClick={() => helpers().reset()}>Reset</button>
     </div>
   );

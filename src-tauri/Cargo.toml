@@ -1,6 +1,6 @@
 [package]
 name = "minums"
-version = "0.1.2"
+version = "0.1.3"
 description = "Minums — a Dynamic Island–style hydration companion for your desktop."
 authors = ["Minums contributors"]
 license = "MIT"

@@ -1,30 +1,50 @@
-// Charms mode's side panel: your saved designs, the inspector for the
-// selected or previewed charm, the collection (by category, with 3D
-// thumbnails, rarity and locked states), your own hook points, and Save /
-// Save as new / Reset.
+// Customise mode's side panel: your saved designs, then three sections —
+// Style (part colours and finishes), Stickers, and Charms (the inspector for
+// the selected or previewed charm, the collection by category with 3D
+// thumbnails, rarity and locked states, and your own hook points) — and
+// Undo / Reset / Save as new / Save.
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { azimuthOf, hookOn, type Anchor } from "../../charms/anchors";
-import { CATEGORIES, charmById, CHARMS, RARITY_LABEL, type CharmDef, type Rarity } from "../../charms/catalog";
-import { MAX_EQUIPPED, MAX_POINTS, SCALE_RANGE, type Placement } from "../../charms/design";
+import { CATEGORIES, charmById, CHARMS, EARNABLE, RARITY_LABEL, type CharmDef, type Rarity } from "../../charms/catalog";
+import { MAX_EQUIPPED, MAX_POINTS, SCALE_RANGE, type Design, type Placement } from "../../charms/design";
+import type { CharmDesign } from "../../lib/types";
+import { isPlainLook, tidyLook } from "../../look/look";
 import { Segmented } from "../../components/ui/Controls";
-import { CheckIcon, CopyIcon, LockIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, XIcon } from "../../components/ui/Icons";
+import { CheckIcon, CopyIcon, LockIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, UndoIcon, XIcon } from "../../components/ui/Icons";
+import { StickerPanel } from "../look/StickerPanel";
+import { StylePanel } from "../look/StylePanel";
 import { Burst } from "../../components/ui/Burst";
+import { Field, Slider } from "../controls";
 import { startCardDrag } from "./drag";
 import * as store from "./store";
-import { useCharms } from "./store";
+import { useCharms, type Section } from "./store";
+
+const SECTIONS: { value: Section; label: string }[] = [
+  { value: "style", label: "Style" },
+  { value: "stickers", label: "Stickers" },
+  { value: "charms", label: "Charms" },
+];
 
 export function CharmPanel() {
   useShortcuts();
+  const section = useCharms((s) => s.section);
   return (
-    <aside className="flex w-[328px] shrink-0 flex-col border-l border-[var(--line)]" aria-label="Charms">
+    <aside className="flex w-[328px] shrink-0 flex-col border-l border-[var(--line)]" aria-label="Customise">
       <div className="scroll flex min-h-0 flex-1 flex-col gap-3 p-3">
         <UnlockReveal />
         <Designs />
-        <Inspector />
-        <Collection />
-        <HookPoints />
+        <Segmented label="Customise" value={section} options={SECTIONS} onChange={store.setSection} />
+        {section === "style" && <StylePanel />}
+        {section === "stickers" && <StickerPanel />}
+        {section === "charms" && (
+          <>
+            <Inspector />
+            <Collection />
+            <HookPoints />
+          </>
+        )}
       </div>
       <Footer />
       <DragGhost />
@@ -45,7 +65,7 @@ function Collection() {
       <div className="flex items-baseline justify-between">
         <h2 className="text-fg-2 text-[12px] font-semibold">Collection</h2>
         <span className="text-fg-3 num text-[11px]">
-          {unlocked.length} of {CHARMS.length} earned · {count}/{MAX_EQUIPPED} on bottle
+          {unlocked.length} of {EARNABLE.length} earned · {count}/{MAX_EQUIPPED} on bottle
         </span>
       </div>
       {fresh > 0 && (
@@ -89,7 +109,7 @@ function Collection() {
 }
 
 function CharmCard({ def }: { def: CharmDef }) {
-  const unlocked = useCharms((s) => s.unlocked.includes(def.id));
+  const unlocked = useCharms((s) => store.isUnlocked(def.id, s));
   const equipped = useCharms((s) => s.draft.placements.some((p) => p.charmId === def.id));
   const previewing = useCharms((s) => s.preview?.charmId === def.id);
   const selected = useCharms((s) => s.selectedKey === def.id);
@@ -112,8 +132,8 @@ function CharmCard({ def }: { def: CharmDef }) {
         cursor: unlocked ? "grab" : "not-allowed",
       }}
       aria-disabled={!unlocked}
-      aria-label={`${def.name}, ${RARITY_LABEL[def.rarity]}${fresh ? ", new" : ""}. ${unlocked ? status : `Locked: ${def.unlock.requirement}`}`}
-      title={unlocked ? `${def.description} Click to try it on, or drag it onto the bottle.` : def.unlock.requirement}
+      aria-label={`${def.name}, ${def.unlock ? RARITY_LABEL[def.rarity] : "Free"}${fresh ? ", new" : ""}. ${unlocked ? status : `Locked: ${def.unlock?.requirement}`}`}
+      title={unlocked ? `${def.description} Click to try it on, or drag it onto the bottle.` : def.unlock?.requirement}
       onPointerDown={(e) => startCardDrag(e, def.id, unlocked)}
       onKeyDown={(e) => {
         if (!unlocked || (e.key !== "Enter" && e.key !== " ")) return;
@@ -148,7 +168,7 @@ function CharmCard({ def }: { def: CharmDef }) {
             <CheckIcon size={12} strokeWidth={2.6} />
           </span>
         )}
-        <RarityPill rarity={def.rarity} />
+        <RarityPill rarity={def.rarity} free={!def.unlock} />
         {fresh && !equipped && (
           <span
             className="absolute top-1.5 right-1.5 rounded-full px-1.5 py-px text-[9.5px] font-bold tracking-[0.06em] uppercase"
@@ -161,7 +181,7 @@ function CharmCard({ def }: { def: CharmDef }) {
       <div className="px-0.5">
         <div className="text-[12.5px] leading-[16px] font-semibold">{def.name}</div>
         <div className="text-fg-3 mt-0.5 line-clamp-2 text-[10.5px] leading-[13px]" style={equipped ? { color: "var(--aqua)" } : undefined}>
-          {unlocked ? status : def.unlock.requirement}
+          {unlocked ? status : def.unlock?.requirement}
         </div>
       </div>
     </button>
@@ -175,14 +195,14 @@ const RARITY_COLOR: Record<Rarity, string> = {
   legendary: "#f5c451",
 };
 
-function RarityPill({ rarity }: { rarity: Rarity }) {
-  const c = RARITY_COLOR[rarity];
+function RarityPill({ rarity, free }: { rarity: Rarity; free?: boolean }) {
+  const c = free ? "#9be37a" : RARITY_COLOR[rarity];
   return (
     <span
       className="absolute top-1.5 left-1.5 rounded-full px-1.5 py-px text-[9.5px] font-semibold tracking-[0.04em] uppercase"
       style={{ color: c, background: `color-mix(in srgb, ${c} 14%, var(--surface))`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${c} 35%, transparent)` }}
     >
-      {RARITY_LABEL[rarity]}
+      {free ? "Free" : RARITY_LABEL[rarity]}
     </span>
   );
 }
@@ -246,12 +266,13 @@ function UnlockReveal() {
               New charm unlocked
             </div>
             <div className="truncate text-[15px] font-semibold">{def.name}</div>
-            <div className="text-fg-3 text-[11px] leading-[14px]">{def.unlock.requirement.replace(/\.$/, "")} — done!</div>
+            <div className="text-fg-3 text-[11px] leading-[14px]">{(def.unlock?.requirement ?? "").replace(/\.$/, "")} — done!</div>
             <button
               className="chip mt-2 h-[26px] text-[11.5px]"
               data-accent="true"
               onClick={() => {
                 store.endCelebration();
+                store.setSection("charms");
                 store.preview(def.id);
               }}
             >
@@ -397,11 +418,12 @@ function Editing({ p }: { p: Placement }) {
           max={180}
           value={Math.round(azimuthOf(p.position) / DEG)}
           format={(v) => `${v}°`}
-          onChange={(v) => store.update(p.key, { position: hookOn(anchor, v * DEG) })}
+          reset={Math.round(azimuthOf(p.position) / DEG)}
+          onChange={(v) => store.update(p.key, { position: hookOn(anchor, v * DEG) }, `angle:${p.key}`)}
         />
       )}
-      <Slider label="Twist" min={-90} max={90} value={Math.round(p.rotation[1] / DEG)} format={(v) => `${v}°`} onChange={(v) => store.update(p.key, { rotation: [p.rotation[0], v * DEG, p.rotation[2]] })} />
-      <Slider label="Tilt" min={-30} max={30} value={Math.round(p.rotation[2] / DEG)} format={(v) => `${v}°`} onChange={(v) => store.update(p.key, { rotation: [p.rotation[0], p.rotation[1], v * DEG] })} />
+      <Slider label="Twist" min={-90} max={90} value={Math.round(p.rotation[1] / DEG)} format={(v) => `${v}°`} onChange={(v) => store.update(p.key, { rotation: [p.rotation[0], v * DEG, p.rotation[2]] }, `twist:${p.key}`)} />
+      <Slider label="Tilt" min={-30} max={30} value={Math.round(p.rotation[2] / DEG)} format={(v) => `${v}°`} onChange={(v) => store.update(p.key, { rotation: [p.rotation[0], p.rotation[1], v * DEG] }, `tilt:${p.key}`)} />
       <Slider
         label="Size"
         min={SCALE_RANGE[0] * 100}
@@ -409,7 +431,8 @@ function Editing({ p }: { p: Placement }) {
         step={5}
         value={Math.round(p.scale * 100)}
         format={(v) => `${v}%`}
-        onChange={(v) => store.update(p.key, { scale: v / 100 })}
+        reset={100}
+        onChange={(v) => store.update(p.key, { scale: v / 100 }, `scale:${p.key}`)}
       />
       <Field label="Swing">
         <Segmented size="sm" label="Swing" value={swing} options={SWING_OPTIONS} onChange={(v) => store.update(p.key, { swing: v })} />
@@ -428,55 +451,6 @@ function Editing({ p }: { p: Placement }) {
         </button>
       </div>
     </>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-fg-3 text-[11px] font-medium">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-function Slider({
-  label,
-  min,
-  max,
-  step = 1,
-  value,
-  format,
-  onChange,
-}: {
-  label: string;
-  min: number;
-  max: number;
-  step?: number;
-  value: number;
-  format: (v: number) => string;
-  onChange: (v: number) => void;
-}) {
-  const pct = ((value - min) / (max - min)) * 100;
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="flex justify-between text-[11px]">
-        <span className="text-fg-3 font-medium">{label}</span>
-        <span className="text-fg-2 num">{format(value)}</span>
-      </span>
-      <input
-        type="range"
-        className="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onDoubleClick={() => onChange(label === "Size" ? 100 : label === "Around the bottle" ? value : 0)}
-        aria-label={label}
-        style={{ ["--pct" as string]: `${pct}%` }}
-      />
-    </label>
   );
 }
 
@@ -530,7 +504,8 @@ function Footer() {
   const dirty = useCharms((s) => store.isDirty(s));
   const busy = useCharms((s) => s.busy || s.loading);
   const isNew = useCharms((s) => s.designId == null);
-  const empty = useCharms((s) => !s.draft.placements.length && !s.draft.points.length);
+  const empty = useCharms((s) => isEmpty(s.draft));
+  const canUndo = useCharms((s) => s.history.length > 0 && !s.busy);
   const lasting = useCharms((s) => s.lasting);
   // A brand-new design is worth saving once it has something on it.
   const canSave = !busy && (dirty || (isNew && !empty));
@@ -541,6 +516,9 @@ function Footer() {
         <span className="text-fg-3 flex-1 text-[11px]" aria-live="polite">
           {status}
         </span>
+        <button className="icon-btn" onClick={store.undo} disabled={!canUndo} style={canUndo ? undefined : { opacity: 0.4 }} aria-label="Undo" title="Undo (⌘Z)">
+          <UndoIcon size={15} />
+        </button>
         <button className="ghost" onClick={store.reset} disabled={!dirty || busy} style={dirty && !busy ? undefined : { opacity: 0.4 }} title="Go back to the last saved design">
           Reset
         </button>
@@ -559,7 +537,7 @@ function Footer() {
           Save
         </button>
       </div>
-      {!lasting && <p className="text-fg-3 text-[10.5px] leading-[14px]">Charms on a sample or unsaved bottle last until you quit. Keep the bottle to save them for good.</p>}
+      {!lasting && <p className="text-fg-3 text-[10.5px] leading-[14px]">Designs on a sample or unsaved bottle last until you quit. Keep the bottle to save them for good.</p>}
     </div>
   );
 }
@@ -598,7 +576,7 @@ function Designs() {
         </button>
       </div>
       {designs.length === 0 && designId == null ? (
-        <p className="text-fg-3 text-[11.5px] leading-[16px]">Put charms on the bottle, then Save to keep the look. You can keep several and switch between them.</p>
+        <p className="text-fg-3 text-[11.5px] leading-[16px]">Style the bottle, add stickers or charms, then Save to keep the look. You can keep several and switch between them.</p>
       ) : (
         <ul className="flex flex-col gap-1" role="radiogroup" aria-label="Design the bottle wears">
           {designs.map((d) => (
@@ -606,7 +584,7 @@ function Designs() {
               key={d.id}
               id={d.id}
               name={d.name}
-              count={d.id === designId ? null : d.placements.length}
+              summary={d.id === designId ? null : summarise(d)}
               on={d.id === designId}
               unsaved={unsaved(d.id)}
               busy={busy}
@@ -642,15 +620,15 @@ function Dot({ on }: { on: boolean }) {
 function DesignRow(props: {
   id: number;
   name: string;
-  /** Charms on it (not shown for the one being edited: it's on the bottle). */
-  count: number | null;
+  /** What's on it (not shown for the one being edited: it's on the bottle). */
+  summary: string | null;
   on: boolean;
   unsaved: boolean;
   busy: boolean;
   renaming: boolean;
   setRenaming: (v: boolean) => void;
 }) {
-  const { id, name, count, on, unsaved, busy, renaming, setRenaming } = props;
+  const { id, name, summary, on, unsaved, busy, renaming, setRenaming } = props;
   const [text, setText] = useState(name);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => setText(name), [name, renaming]);
@@ -697,7 +675,7 @@ function DesignRow(props: {
           <Dot on={on} />
           <span className={`truncate ${on ? "text-fg font-medium" : "text-fg-2"}`}>{name}</span>
           {unsaved && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--aqua)" }} title="Unsaved changes" />}
-          {count != null && <span className="text-fg-3 num ml-auto shrink-0 pr-1 text-[10.5px]">{count === 0 ? "bare" : `${count} charm${count === 1 ? "" : "s"}`}</span>}
+          {summary != null && <span className="text-fg-3 num ml-auto shrink-0 truncate pr-1 text-[10.5px]">{summary}</span>}
         </button>
       )}
       {!renaming && (
@@ -739,6 +717,20 @@ function IconButton({ label, onClick, disabled, children }: { label: string; onC
   );
 }
 
+/** Nothing on it at all. */
+const isEmpty = (d: Design) => !d.placements.length && !d.points.length && isPlainLook(d.look);
+
+/** "2 charms · 3 stickers · styled", or "bare". */
+function summarise(d: CharmDesign): string {
+  const look = tidyLook(d.look);
+  const bits = [
+    d.placements.length ? `${d.placements.length} charm${d.placements.length === 1 ? "" : "s"}` : "",
+    look.stickers.length ? `${look.stickers.length} sticker${look.stickers.length === 1 ? "" : "s"}` : "",
+    look.parts.length ? "styled" : "",
+  ].filter(Boolean);
+  return bits.length ? bits.join(" · ") : "bare";
+}
+
 // ── drag ghost and keys ─────────────────────────────────────────────────
 
 function DragGhost() {
@@ -776,12 +768,19 @@ function useShortcuts() {
         else if (s.replacing) store.setCharms({ replacing: false });
         else if (s.preview) store.cancelPreview();
         else if (s.selectedKey) store.select(null);
+        else if (s.stickerKey) store.selectSticker(null);
       } else if ((e.key === "Delete" || e.key === "Backspace") && s.selectedKey) {
         e.preventDefault();
         store.remove(s.selectedKey);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && s.stickerKey) {
+        e.preventDefault();
+        store.removeSticker(s.stickerKey);
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        store.undo();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (store.isDirty(s) || (s.designId == null && s.draft.placements.length > 0)) void store.save();
+        if (store.isDirty(s) || (s.designId == null && !isEmpty(s.draft))) void store.save();
       }
     };
     window.addEventListener("keydown", onKey);

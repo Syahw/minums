@@ -181,6 +181,94 @@ pub struct HookPoint {
 pub struct CharmSet {
     pub placements: Vec<CharmPlacement>,
     pub points: Vec<HookPoint>,
+    /// Colours, finishes and stickers. Designs saved before v6 have none.
+    #[serde(default)]
+    pub look: Look,
+}
+
+/// How a design restyles the bottle itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Look {
+    #[serde(default)]
+    pub parts: Vec<PartLook>,
+    #[serde(default)]
+    pub stickers: Vec<StickerPlacement>,
+}
+
+/// A recoloured or refinished part (`body`, `cap`, …; which exist depends on the model).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartLook {
+    pub part: String,
+    /// `#rrggbb`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
+}
+
+/// A sticker on the bottle surface, in cylindrical bottle coordinates, so it
+/// lands on the surface again whatever the model's exact geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerPlacement {
+    pub key: String,
+    pub sticker_id: String,
+    /// Angle round the bottle (rad) and height (0 = base, 1 = top).
+    pub angle: f32,
+    pub y: f32,
+    /// Turn on the surface (rad).
+    pub rotation: f32,
+    /// 1 = standard size.
+    pub size: f32,
+}
+
+pub const MAX_STICKERS: usize = 12;
+pub const MAX_PART_LOOKS: usize = 8;
+
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+impl Look {
+    /// Drop anything malformed and clamp numbers into range.
+    pub fn sanitized(self) -> Self {
+        let mut parts: Vec<PartLook> = Vec::new();
+        for mut p in self.parts {
+            if !is_slug(&p.part) || parts.iter().any(|q| q.part == p.part) {
+                continue;
+            }
+            p.color = p.color.filter(|c| is_hex_color(c)).map(|c| c.to_ascii_lowercase());
+            p.finish = p.finish.filter(|f| is_slug(f));
+            if p.color.is_none() && p.finish.is_none() {
+                continue;
+            }
+            parts.push(p);
+            if parts.len() == MAX_PART_LOOKS {
+                break;
+            }
+        }
+        let mut stickers: Vec<StickerPlacement> = Vec::new();
+        for mut st in self.stickers {
+            let ok = is_slug(&st.key)
+                && is_slug(&st.sticker_id)
+                && finite_in(&[st.angle, st.y, st.rotation, st.size], 100.0)
+                && !stickers.iter().any(|q| q.key == st.key);
+            if !ok {
+                continue;
+            }
+            st.angle = st.angle.rem_euclid(std::f32::consts::TAU);
+            st.rotation = st.rotation.rem_euclid(std::f32::consts::TAU);
+            st.y = st.y.clamp(0.0, 1.0);
+            st.size = st.size.clamp(0.4, 2.5);
+            stickers.push(st);
+            if stickers.len() == MAX_STICKERS {
+                break;
+            }
+        }
+        Self { parts, stickers }
+    }
 }
 
 pub const MAX_CHARMS: usize = 6;
@@ -227,7 +315,7 @@ impl CharmSet {
                 break;
             }
         }
-        Self { placements, points }
+        Self { placements, points, look: self.look.sanitized() }
     }
 }
 

@@ -48,14 +48,17 @@ days(day PRIMARY KEY, goal_ml)        -- the goal that applied that day
 achievements(id PRIMARY KEY, unlocked_at)
 kv(key PRIMARY KEY, value /*JSON*/)   -- settings, scheduler state, island anchor…
 bottles(id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, profile /*JSON*/, …)
-bottle_designs(id, bottle_id → bottles ON DELETE CASCADE, name, points /*JSON hook points*/, active, created_at, updated_at)
+bottle_designs(id, bottle_id → bottles ON DELETE CASCADE, name, points /*JSON hook points*/,
+               look /*JSON part colours, finishes, stickers; '{}' before v6*/, active, created_at, updated_at)
                                       -- at most one active design per bottle (partial unique index)
 bottle_equipped_charms(design_id → bottle_designs ON DELETE CASCADE, slot, charm_id, anchor_id,
                        pos_x/y/z, rot_x/y/z, scale, swing, sort)   -- PRIMARY KEY (design_id, slot)
 user_charms(charm_id PRIMARY KEY, unlocked_at, achievement, seen)   -- each charm granted once
 ```
 
-The charm catalog (names, art, rarity, unlock rules) ships in code (`src/charms/catalog.ts`), not in the database. Placements are stored in the bottle's normalised space, so they survive a rebuilt model. Each bottle in the snapshot carries the design it wears (`charms`), so the dashboard and Studio redraw it on any change. Charms are earned through achievements (`charms.rs::CHARM_REWARDS`, checked against the catalog by `src/charms/rewards.test.ts`): granted once, when the achievement is earned, or at startup for achievements earned before charms existed. A design can only be saved with earned charms.
+The charm catalog (names, art, rarity, unlock rules) ships in code (`src/charms/catalog.ts`), not in the database. Placements are stored in the bottle's normalised space, so they survive a rebuilt model. Each bottle in the snapshot carries the design it wears (`charms`), so the dashboard and Studio redraw it on any change. Charms are earned through achievements (`charms.rs::CHARM_REWARDS`, checked against the catalog by `src/charms/rewards.test.ts`): granted once, when the achievement is earned, or at startup for achievements earned before charms existed. A design can only be saved with earned charms, plus the free accessories (`charms.rs::FREE_CHARMS`, catalog entries with `unlock: null`).
+
+A design's **look** (`model.rs::Look`) restyles the bottle itself: per-part colour and finish (`body`, `cap`, …; only sample bottles have known parts) and up to 12 stickers. Stickers are stored in cylindrical bottle coordinates (angle round the axis, height 0–1, turn, size), so they find the surface again on any model. The native side sanitises a look the same way as `src/look/look.ts::tidyLook`; a missing or corrupt look reads as empty, so older designs load unchanged.
 
 Each drink stores its hydration `day` at insert time, so a later change to the rollover hour doesn't rewrite history. Per-day goals mean that raising your goal today doesn't retroactively break yesterday's streak.
 
@@ -130,14 +133,19 @@ components/
   ui/              Droplet, WaterGlass, Medal, Burst, ProgressBar, Controls, Icons
   bottle/          BottleViewer (lazy, WebGL), BottleSilhouette (2D fallback)
 bottle3d/          3D engine, no React: profile math, samples, materials,
-                   procedural water, GLB validation and loading, BottleScene
+                   finishes and part restyling (look.ts), sticker decals
+                   (stickers.ts, stickerEditor.ts), procedural water, GLB
+                   validation and loading, BottleScene
+look/              pure data and rules for a design's look: finishes, swatches,
+                   the sticker catalog (SVG) and its die-cut rasteriser
 scanner/           scan session, no React UI: camera, image decoding, quality
                    checks, live guidance, capture plan, photo-set storage bridge
 studio/            Bottle Studio window (second Vite entry, `studio.html`);
-                   scan/ holds the scanner screens
+                   scan/ holds the scanner screens, look/ the Style and
+                   Stickers panels, charms/ the customise store and panel
 ```
 
-**3D bottles:** three.js is loaded only by the Bottle Studio, as one lazy chunk, so the island never downloads it. `BottleScene` renders on demand: it draws frames only while the controls are damping, the turntable is on or the water is still moving, then stops. It never renders while the document is hidden or the canvas is off-screen. Each viewer owns one WebGL context, released with `forceContextLoss` on unmount. The scanner replaces the viewer while open, so the camera and WebGL never run together; its camera and preview analysis stop as soon as the capture step unmounts. See [3D_SCAN_PLAN.md](3D_SCAN_PLAN.md) for the full 3D Scan roadmap.
+**3D bottles:** three.js is loaded only by the Bottle Studio, as one lazy chunk, so the island never downloads it. `BottleScene` renders on demand: it draws frames only while the controls are damping, the turntable is on or the water is still moving, then stops. It never renders while the document is hidden or the canvas is off-screen. Each viewer owns one WebGL context, released with `forceContextLoss` on unmount. Finishes avoid `transmission` (an extra full-scene pass per frame); stickers are `DecalGeometry` clipped from the bottle's own triangles, rebuilt only when a sticker changes, with one shared texture per sticker. The scanner replaces the viewer while open, so the camera and WebGL never run together; its camera and preview analysis stop as soon as the capture step unmounts. See [3D_SCAN_PLAN.md](3D_SCAN_PLAN.md) for the full 3D Scan roadmap.
 
 **Performance:** continuous animations (the droplet's wave) only run while something is happening, such as a pending reminder or the few seconds after a drink. The idle island is static, so it costs effectively no CPU. `prefers-reduced-motion` is respected by both CSS and Motion.
 

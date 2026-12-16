@@ -3,7 +3,7 @@
 // loading the 3D engine. Per-user state (unlocks, placements) lives in the
 // database; this file ships with the app.
 
-export type CharmCategory = "animals" | "food" | "nature" | "fantasy" | "seasonal" | "originals";
+export type CharmCategory = "animals" | "food" | "nature" | "fantasy" | "seasonal" | "originals" | "accessories";
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 
 /** How a charm's 3D model is made. */
@@ -20,8 +20,8 @@ export interface CharmDef {
   category: CharmCategory;
   rarity: Rarity;
   model: CharmModelSource;
-  /** The achievement that unlocks it (see `hydration.rs`). */
-  unlock: { achievement: string; requirement: string };
+  /** The achievement that unlocks it (see `hydration.rs`); null for free accessories everyone has. */
+  unlock: { achievement: string; requirement: string } | null;
   /** Accent for cards and the unlock moment. */
   accent: string;
 }
@@ -34,6 +34,7 @@ export const CATEGORIES: { id: CharmCategory | "all"; label: string }[] = [
   { id: "fantasy", label: "Fantasy" },
   { id: "seasonal", label: "Seasonal" },
   { id: "originals", label: "Minums Originals" },
+  { id: "accessories", label: "Accessories" },
 ];
 
 export const RARITY_LABEL: Record<Rarity, string> = {
@@ -94,6 +95,52 @@ export const CHARMS: CharmDef[] = [
     unlock: { achievement: "monthly", requirement: "Keep a 30-day streak." },
     accent: "#D4A373",
   },
+  // ── accessories: free for everyone ──
+  {
+    id: "bow",
+    name: "Satin Bow",
+    description: "A pink satin bow, tied right onto the hook.",
+    category: "accessories",
+    rarity: "common",
+    model: { kind: "procedural", id: "bow" },
+    unlock: null,
+    accent: "#FF7AA2",
+  },
+  {
+    id: "tassel",
+    name: "Tassel",
+    description: "A soft aqua tassel with a navy cap.",
+    category: "accessories",
+    rarity: "common",
+    model: { kind: "procedural", id: "tassel" },
+    unlock: null,
+    accent: "#55DDF2",
+  },
+  {
+    id: "carabiner",
+    name: "Carabiner",
+    description: "An orange clip for the trail-ready look.",
+    category: "accessories",
+    rarity: "common",
+    model: { kind: "procedural", id: "carabiner" },
+    unlock: null,
+    accent: "#FF8A3D",
+  },
+  {
+    id: "beads",
+    name: "Bead Strand",
+    description: "A string of glossy beads ending in a big aqua one.",
+    category: "accessories",
+    rarity: "common",
+    model: { kind: "procedural", id: "beads" },
+    unlock: null,
+    accent: "#B59CF0",
+  },
 ];
 
 export const charmById = (id: string) => CHARMS.find((c) => c.id === id);
+
+/** Charms everyone has (accessories). Mirrors `FREE_CHARMS` in `charms.rs`. */
+export const FREE_CHARM_IDS = CHARMS.filter((c) => !c.unlock).map((c) => c.id);
+/** Charms earned with achievements. */
+export const EARNABLE = CHARMS.filter((c): c is CharmDef & { unlock: NonNullable<CharmDef["unlock"]> } => !!c.unlock);

@@ -1,3 +1,4 @@
+import { EMPTY_LOOK } from "../look/look";
 import { describe, expect, it } from "vitest";
 import { azimuthOf, type Anchor } from "./anchors";
 import { autoPlace, newPlacement, ringGap, sameDesign, type Placement } from "./design";
@@ -35,7 +36,7 @@ describe("sameDesign", () => {
   it("ignores the order of charms", () => {
     const a = newPlacement("a", "neck_anchor", [0, 0.8, 0.1]);
     const b = newPlacement("b", "side_anchor", [0, 0.6, 0.15]);
-    expect(sameDesign({ placements: [a, b], points: [] }, { placements: [b, a], points: [] })).toBe(true);
-    expect(sameDesign({ placements: [a], points: [] }, { placements: [{ ...a, scale: 1.2 }], points: [] })).toBe(false);
+    expect(sameDesign({ placements: [a, b], points: [], look: EMPTY_LOOK }, { placements: [b, a], points: [], look: EMPTY_LOOK })).toBe(true);
+    expect(sameDesign({ placements: [a], points: [], look: EMPTY_LOOK }, { placements: [{ ...a, scale: 1.2 }], points: [], look: EMPTY_LOOK })).toBe(false);
   });
 });

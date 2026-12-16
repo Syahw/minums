@@ -465,9 +465,9 @@ impl Core {
         now: DateTime<Local>,
     ) -> DbResult<Option<CharmDesign>> {
         let mut set = set.sanitized();
-        // Only charms you've earned can go on a bottle.
+        // Only charms you've earned (or free accessories) can go on a bottle.
         let earned: Vec<String> = self.db.user_charms()?.into_iter().map(|c| c.charm_id).collect();
-        set.placements.retain(|p| earned.contains(&p.charm_id));
+        set.placements.retain(|p| crate::charms::usable(&p.charm_id, &earned));
         match id {
             Some(id) => {
                 if self.db.design(id)?.is_none_or(|d| d.bottle_id != bottle_id) {
@@ -960,7 +960,7 @@ mod tests {
             scale: 1.0,
             swing: None,
         };
-        let set = CharmSet { placements: vec![p("berry"), p("teddy")], points: vec![] };
+        let set = CharmSet { placements: vec![p("berry"), p("teddy")], points: vec![], ..Default::default() };
         let d = c.save_design(b.id, None, None, set, now).unwrap().unwrap();
         let ids: Vec<_> = d.set.placements.iter().map(|x| x.charm_id.as_str()).collect();
         assert_eq!(ids, ["berry"]);

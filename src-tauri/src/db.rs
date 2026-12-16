@@ -92,6 +92,9 @@ const MIGRATIONS: &[&str] = &[
         achievement  TEXT    NOT NULL,
         seen         INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
      );",
+    // v6: a design also restyles the bottle: part colours and finishes, and
+    // stickers (JSON). Older designs read as '{}', meaning "as it comes".
+    "ALTER TABLE bottle_designs ADD COLUMN look TEXT NOT NULL DEFAULT '{}';",
 ];
 
 const BOTTLE_COLS: &str = "id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, created_at, updated_at, profile";
@@ -114,7 +117,7 @@ fn bottle_row(r: &rusqlite::Row) -> rusqlite::Result<Bottle> {
     })
 }
 
-const DESIGN_COLS: &str = "id, bottle_id, name, points, active, created_at, updated_at";
+const DESIGN_COLS: &str = "id, bottle_id, name, points, active, created_at, updated_at, look";
 
 fn design_row(r: &rusqlite::Row) -> rusqlite::Result<CharmDesign> {
     let points: Vec<HookPoint> = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
@@ -123,7 +126,12 @@ fn design_row(r: &rusqlite::Row) -> rusqlite::Result<CharmDesign> {
         bottle_id: r.get(1)?,
         name: r.get(2)?,
         active: r.get(4)?,
-        set: CharmSet { placements: Vec::new(), points },
+        // Unreadable looks fall back to "as it comes" rather than losing the design.
+        set: CharmSet {
+            placements: Vec::new(),
+            points,
+            look: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
+        },
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
     })
@@ -529,7 +537,7 @@ impl Db {
             .into_iter()
             .map(|d| {
                 let placements = by_design.remove(&d.id).unwrap_or_default();
-                (d.bottle_id, CharmSet { placements, points: d.set.points })
+                (d.bottle_id, CharmSet { placements, points: d.set.points, look: d.set.look })
             })
             .collect())
     }
@@ -601,6 +609,10 @@ impl Db {
         serde_json::to_string(&set.points).unwrap_or_else(|_| "[]".into())
     }
 
+    fn look_json(set: &CharmSet) -> String {
+        serde_json::to_string(&set.look).unwrap_or_else(|_| "{}".into())
+    }
+
     /// A new design for a bottle. `active` makes the bottle wear it. None if the bottle is gone.
     /// The set must already be sanitised.
     pub fn create_design(
@@ -619,8 +631,9 @@ impl Db {
             tx.execute("UPDATE bottle_designs SET active = 0 WHERE bottle_id = ?1", [bottle_id])?;
         }
         tx.execute(
-            "INSERT INTO bottle_designs(bottle_id, name, points, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![bottle_id, name, Self::points_json(set), active, now],
+            "INSERT INTO bottle_designs(bottle_id, name, points, active, created_at, updated_at, look)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            params![bottle_id, name, Self::points_json(set), active, now, Self::look_json(set)],
         )?;
         let id = tx.last_insert_rowid();
         Self::write_placements(&tx, id, set)?;
@@ -632,8 +645,8 @@ impl Db {
     pub fn update_design(&self, id: i64, set: &CharmSet, now: i64) -> DbResult<Option<CharmDesign>> {
         let tx = self.conn.unchecked_transaction()?;
         let n = tx.execute(
-            "UPDATE bottle_designs SET points = ?1, updated_at = ?2 WHERE id = ?3",
-            params![Self::points_json(set), now, id],
+            "UPDATE bottle_designs SET points = ?1, updated_at = ?2, look = ?4 WHERE id = ?3",
+            params![Self::points_json(set), now, id, Self::look_json(set)],
         )?;
         if n == 0 {
             return Ok(None);
@@ -739,6 +752,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Look, PartLook, StickerPlacement};
 
     #[test]
     fn drinks_roundtrip_and_stats() {
@@ -889,6 +903,21 @@ mod tests {
         let set = CharmSet {
             placements: vec![charm("droplet", "neck_anchor", 0.1), charm("berry", "custom_p1", -0.1)],
             points: vec![HookPoint { id: "p1".into(), label: "Point 1".into(), at: [0.3, 0.5, 0.0] }],
+            look: Look {
+                parts: vec![PartLook {
+                    part: "body".into(),
+                    color: Some("#ff8fb4".into()),
+                    finish: Some("frosted".into()),
+                }],
+                stickers: vec![StickerPlacement {
+                    key: "s1".into(),
+                    sticker_id: "star".into(),
+                    angle: 0.5,
+                    y: 0.4,
+                    rotation: 0.2,
+                    size: 1.0,
+                }],
+            },
         };
         let d1 = db.create_design(b.id, "Everyday", &set, true, 1).unwrap().unwrap();
         assert!(d1.active);
@@ -944,6 +973,24 @@ mod tests {
     }
 
     #[test]
+    fn designs_from_before_looks_still_load() {
+        let db = Db::in_memory().unwrap();
+        let b = db.create_bottle("Trail", &BottleSource::Sample("trail".into()), 750, 500, 0).unwrap();
+        // As a v5 build wrote it: no look column in the insert.
+        db.conn
+            .execute(
+                "INSERT INTO bottle_designs(bottle_id, name, points, active, created_at, updated_at) VALUES (?1, 'Old', '[]', 1, 0, 0)",
+                [b.id],
+            )
+            .unwrap();
+        let d = db.designs(b.id).unwrap().remove(0);
+        assert_eq!(d.set.look, Look::default());
+        // A corrupted look doesn't take the design down with it.
+        db.conn.execute("UPDATE bottle_designs SET look = 'not json' WHERE id = ?1", [d.id]).unwrap();
+        assert_eq!(db.design(d.id).unwrap().unwrap().set.look, Look::default());
+    }
+
+    #[test]
     fn charm_sets_are_sanitised() {
         let mut bad = charm("teddy", "neck_anchor", f32::NAN);
         bad.key = "nan".into();
@@ -960,8 +1007,41 @@ mod tests {
             points: (0..6)
                 .map(|i| HookPoint { id: format!("p{i}"), label: " P ".into(), at: [0.1, 0.2, 0.3] })
                 .collect(),
+            look: Look {
+                parts: vec![
+                    PartLook { part: "body".into(), color: Some("#FFAA00".into()), finish: None },
+                    PartLook { part: "body".into(), color: Some("#000000".into()), finish: None },
+                    PartLook {
+                        part: "cap".into(),
+                        color: Some("red".into()),
+                        finish: Some("bad finish!".into()),
+                    },
+                    PartLook { part: "lid".into(), color: None, finish: Some("matte".into()) },
+                ],
+                stickers: (0..20)
+                    .map(|i| StickerPlacement {
+                        key: format!("s{i}"),
+                        sticker_id: "heart".into(),
+                        angle: -1.0,
+                        y: 3.0,
+                        rotation: if i == 1 { f32::NAN } else { 0.0 },
+                        size: 9.0,
+                    })
+                    .collect(),
+            },
         }
         .sanitized();
+        // Colours lower-cased, duplicates and junk dropped, parts with nothing left removed.
+        assert_eq!(set.look.parts.len(), 2);
+        assert_eq!(set.look.parts[0].color.as_deref(), Some("#ffaa00"));
+        assert_eq!(
+            (set.look.parts[1].part.as_str(), set.look.parts[1].finish.as_deref()),
+            ("lid", Some("matte"))
+        );
+        assert_eq!(set.look.stickers.len(), crate::model::MAX_STICKERS);
+        assert!(set.look.stickers.iter().all(|s| s.key != "s1"), "the NaN sticker is dropped");
+        let st = &set.look.stickers[0];
+        assert!((st.angle - (std::f32::consts::TAU - 1.0)).abs() < 1e-5 && st.y == 1.0 && st.size == 2.5);
         let keys: Vec<_> = set.placements.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["droplet", "cloudy"]);
         assert_eq!(set.placements[1].scale, 1.6);

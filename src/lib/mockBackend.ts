@@ -4,7 +4,7 @@
 // The Rust implementation remains the source of truth.
 
 import { activateDesign, deleteDesign, duplicateDesign, forgetBottle, listDesigns, renameDesign, saveDesign, wornSet } from "../charms/designBook";
-import { CHARMS } from "../charms/catalog";
+import { EARNABLE, FREE_CHARM_IDS } from "../charms/catalog";
 import { ACHIEVEMENTS } from "./achievements";
 import { mockDay, mockOverview, mockPeriod } from "./mockInsights";
 import type { Backend, BackendEvents } from "./backend";
@@ -331,7 +331,7 @@ export function createMockBackend(): Backend {
   // achievements earned before charms existed. The rewards come from the catalog.
   const grantEarnedCharms = (): string[] => {
     const granted: string[] = [];
-    for (const c of CHARMS) {
+    for (const c of EARNABLE) {
       const at = st.achievements[c.unlock.achievement];
       if (at == null || st.charms.some((x) => x.charmId === c.id)) continue;
       st.charms.push({ charmId: c.id, unlockedAt: at, achievement: c.unlock.achievement, seen: false });
@@ -361,7 +361,7 @@ export function createMockBackend(): Backend {
     },
     async saveCharmDesign(bottleId, id, set, name) {
       findBottle(bottleId);
-      const earned = new Set(st.charms.map((c) => c.charmId));
+      const earned = new Set([...st.charms.map((c) => c.charmId), ...FREE_CHARM_IDS]);
       const mine = { ...set, placements: set.placements.filter((p) => earned.has(p.charmId)) };
       return changed(saveDesign(st, bottleId, id, mine, name));
     },

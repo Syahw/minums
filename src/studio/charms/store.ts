@@ -7,8 +7,9 @@
 import { useSyncExternalStore } from "react";
 import { azimuthOf, hookOn, type Anchor, type AnchorId, type Vec3 } from "../../charms/anchors";
 import { freeAngle } from "../../charms/snapping";
-import { charmById, CHARMS, type CharmCategory } from "../../charms/catalog";
+import { charmById, CHARMS, FREE_CHARM_IDS, type CharmCategory } from "../../charms/catalog";
 import {
+  asDesign as fromSet,
   autoPlace,
   cloneDesign,
   EMPTY_DESIGN,
@@ -21,10 +22,22 @@ import {
   type Placement,
 } from "../../charms/design";
 import type { CharmDesign, UserCharm } from "../../lib/types";
+import { MAX_STICKERS, newSticker, withPart, type StickerPlacement } from "../../look/look";
+import { stickerById, type StickerCategory } from "../../look/stickers";
 import { notify } from "../state";
 import type { DesignRepo } from "./repo";
 
+/** The Studio's customise sections. */
+export type Section = "style" | "stickers" | "charms";
+
 export interface CharmsState {
+  section: Section;
+  /** The part being restyled, and the sticker selected. */
+  part: string | null;
+  stickerKey: string | null;
+  stickerCategory: StickerCategory | "all";
+  /** Earlier drafts, newest last, for Undo. Cleared when switching designs. */
+  history: Design[];
   /** The bottle being customised. */
   bottleId: string | null;
   /** Its saved designs, and whether they outlive the app (a saved bottle). */
@@ -62,6 +75,11 @@ export interface CharmsState {
 }
 
 let state: CharmsState = {
+  section: "style",
+  part: null,
+  stickerKey: null,
+  stickerCategory: "all",
+  history: [],
   bottleId: null,
   designs: [],
   lasting: false,
@@ -109,7 +127,8 @@ export function useCharms<T>(sel: (s: CharmsState) => T): T {
 }
 
 export const isDirty = (s: CharmsState = state) => !!s.bottleId && !sameDesign(s.draft, s.baseline);
-export const isUnlocked = (charmId: string, s: CharmsState = state) => s.unlocked.includes(charmId);
+/** Earned, or a free accessory. */
+export const isUnlocked = (charmId: string, s: CharmsState = state) => s.unlocked.includes(charmId) || FREE_CHARM_IDS.includes(charmId);
 
 // ── unlocks (earned charms) ─────────────────────────────────────────────
 
@@ -151,7 +170,7 @@ let repo: DesignRepo | null = null;
 let openN = 0;
 
 const draftKey = (bottleId: string, designId: number | null) => `${bottleId}:${designId ?? "new"}`;
-const asDesign = (d: CharmDesign | undefined): Design => (d ? cloneDesign({ placements: d.placements, points: d.points } as Design) : EMPTY_DESIGN);
+const asDesign = (d: CharmDesign | undefined): Design => fromSet(d);
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : "Something went wrong.");
 
 /** Edit `designId` (from `designs`): its unsaved changes if any, else its saved look. */
@@ -168,6 +187,8 @@ function editing(s: CharmsState, designs: CharmDesign[], designId: number | null
     preview: null,
     replacing: false,
     addingPoint: false,
+    stickerKey: null,
+    history: [],
   };
 }
 
@@ -220,6 +241,8 @@ export function close() {
     replacing: false,
     addingPoint: false,
     drag: null,
+    stickerKey: null,
+    history: [],
   }));
 }
 
@@ -265,7 +288,7 @@ export async function save() {
       return { designs: list, designId: saved!.id, baseline: asDesign(saved!), drafts };
     });
   });
-  if (ok && saved) notify(id == null ? `Saved as “${(saved as CharmDesign).name}”.` : "Charms saved.");
+  if (ok && saved) notify(id == null ? `Saved as “${(saved as CharmDesign).name}”.` : "Design saved.");
 }
 
 /** Save the draft as a new design the bottle wears. The design you started from stays as it was. */
@@ -329,15 +352,56 @@ export async function deleteDesign(id: number) {
   if (ok && name) notify(`Deleted “${name}”.`);
 }
 
-/** Throw away changes since the last save. */
+/** Throw away changes since the last save (Undo can bring them back). */
 export function reset() {
-  if (!state.bottleId) return;
-  setCharms({ draft: cloneDesign(state.baseline), selectedKey: null, preview: null, replacing: false, addingPoint: false });
+  if (!state.bottleId || !isDirty()) return;
+  setCharms((s) => ({
+    history: pushed(s),
+    draft: cloneDesign(s.baseline),
+    selectedKey: null,
+    stickerKey: null,
+    preview: null,
+    replacing: false,
+    addingPoint: false,
+  }));
+  lastEdit = null;
 }
+
+/** Step back one change. */
+export function undo() {
+  const prev = state.history[state.history.length - 1];
+  if (!prev) return;
+  lastEdit = null;
+  setCharms((s) => ({
+    draft: prev,
+    history: s.history.slice(0, -1),
+    selectedKey: prev.placements.some((p) => p.key === s.selectedKey) ? s.selectedKey : null,
+    stickerKey: prev.look.stickers.some((p) => p.key === s.stickerKey) ? s.stickerKey : null,
+    preview: null,
+    replacing: false,
+  }));
+}
+
+const MAX_HISTORY = 40;
+/** The edit that made the last history entry, so a slider drag is one Undo step. */
+let lastEdit: string | null = null;
+const pushed = (s: CharmsState) => [...s.history, s.draft].slice(-MAX_HISTORY);
 
 // ── editing ─────────────────────────────────────────────────────────────
 
-const setDraft = (f: (d: Design) => Design, extra: Partial<CharmsState> = {}) => setCharms((s) => ({ draft: f(s.draft), ...extra }));
+/**
+ * Change the draft. Each change is an Undo step, except repeats of the same
+ * continuous edit (`coalesce`, e.g. dragging one slider), which share one.
+ */
+function setDraft(f: (d: Design) => Design, extra: Partial<CharmsState> = {}, coalesce: string | null = null) {
+  setCharms((s) => {
+    const draft = f(s.draft);
+    if (draft === s.draft) return extra;
+    const same = coalesce !== null && coalesce === lastEdit;
+    return { draft, history: same ? s.history : pushed(s), ...extra };
+  });
+  lastEdit = coalesce;
+}
 
 export function select(key: string | null) {
   setCharms({ selectedKey: key, replacing: false, preview: key ? null : state.preview });
@@ -348,7 +412,7 @@ function canEquip(charmId: string): boolean {
   const def = charmById(charmId);
   if (!def) return false;
   if (!isUnlocked(charmId)) {
-    notify(`${def.name} is locked. ${def.unlock.requirement}`);
+    notify(`${def.name} is locked. ${def.unlock?.requirement ?? ""}`);
     return false;
   }
   if (state.draft.placements.length >= MAX_EQUIPPED) {
@@ -397,8 +461,8 @@ export function cancelPreview() {
   setCharms({ preview: null });
 }
 
-export function update(key: string, patch: Partial<Omit<Placement, "key" | "charmId">>) {
-  setDraft((d) => ({ ...d, placements: d.placements.map((p) => (p.key === key ? { ...p, ...patch } : p)) }));
+export function update(key: string, patch: Partial<Omit<Placement, "key" | "charmId">>, coalesce: string | null = null) {
+  setDraft((d) => ({ ...d, placements: d.placements.map((p) => (p.key === key ? { ...p, ...patch } : p)) }), {}, coalesce);
 }
 
 export function move(key: string, anchorId: AnchorId, position: Vec3) {
@@ -459,11 +523,59 @@ export function removePoint(id: string) {
       const spot = autoPlace(anchors, kept, facingSource());
       if (spot) kept.push({ ...p, ...spot });
     }
-    return { points: d.points.filter((p) => p.id !== id), placements: kept };
+    return { ...d, points: d.points.filter((p) => p.id !== id), placements: kept };
   });
 }
 
 /** Everything shown on the bottle: the draft, plus a previewed charm. */
 export function shownPlacements(s: CharmsState = state): Placement[] {
   return s.preview ? [...s.draft.placements, s.preview] : s.draft.placements;
+}
+
+// ── the look: colours, finishes and stickers ─────────────────────────────
+
+export function setSection(section: Section) {
+  setCharms({ section, selectedKey: null, stickerKey: null, preview: null, replacing: false, addingPoint: false });
+}
+
+/** Recolour or refinish a part (`null` puts that back to the part's own). */
+export function stylePart(part: string, patch: { color?: string | null; finish?: string | null }, coalesce: string | null = null) {
+  setDraft((d) => ({ ...d, look: withPart(d.look, part, patch) }), { part }, coalesce);
+}
+
+export function resetPart(part: string) {
+  setDraft((d) => ({ ...d, look: { ...d.look, parts: d.look.parts.filter((p) => p.part !== part) } }));
+}
+
+/** Put a sticker on the side of the bottle facing you. */
+export function addSticker(stickerId: string) {
+  const def = stickerById(stickerId);
+  if (!def) return;
+  if (state.draft.look.stickers.length >= MAX_STICKERS) return notify(`A bottle holds up to ${MAX_STICKERS} stickers. Remove one first.`);
+  const st = newSticker(state.draft.look, stickerId, facingSource());
+  setDraft((d) => ({ ...d, look: { ...d.look, stickers: [...d.look.stickers, st] } }), { stickerKey: st.key });
+}
+
+export function selectSticker(key: string | null) {
+  setCharms({ stickerKey: key });
+}
+
+export function updateSticker(key: string, patch: Partial<Omit<StickerPlacement, "key">>, coalesce: string | null = null) {
+  setDraft((d) => ({ ...d, look: { ...d.look, stickers: d.look.stickers.map((s) => (s.key === key ? { ...s, ...patch } : s)) } }), {}, coalesce);
+}
+
+export function moveSticker(key: string, angle: number, y: number) {
+  const tau = Math.PI * 2;
+  updateSticker(key, { angle: ((angle % tau) + tau) % tau, y: Math.min(1, Math.max(0, y)) });
+  setCharms({ stickerKey: key });
+}
+
+export function removeSticker(key: string) {
+  setDraft((d) => ({ ...d, look: { ...d.look, stickers: d.look.stickers.filter((s) => s.key !== key) } }), { stickerKey: null });
+}
+
+/** Swap a sticker's art, keeping its spot, turn and size. */
+export function swapSticker(key: string, stickerId: string) {
+  if (!stickerById(stickerId)) return;
+  updateSticker(key, { stickerId });
 }

@@ -12,7 +12,9 @@ import {
   RepeatWrapping,
   SRGBColorSpace,
 } from "three";
-import type { MaterialKey } from "./samples";
+import { type MaterialKey } from "./samples";
+
+export { DEFAULT_COLOR } from "./samples";
 
 /**
  * Clear materials: opacity rises toward grazing angles (Fresnel), so walls
@@ -34,6 +36,9 @@ export function fresnelGlsl(edgeAlpha: number, power: number, glow: number) {
       float mFr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), ${power.toFixed(2)});
       gl_FragColor = vec4(outgoingLight + mFr * ${glow.toFixed(3)}, mix(diffuseColor.a, ${edgeAlpha.toFixed(3)}, mFr));`;
 }
+
+/** Materials that are see-through as made. */
+export const CLEAR_MATERIALS: ReadonlySet<MaterialKey> = new Set(["clearPlastic", "glass"]);
 
 export function makeMaterial(key: MaterialKey, color?: string): Material {
   switch (key) {
@@ -73,7 +78,7 @@ export function makeMaterial(key: MaterialKey, color?: string): Material {
         0.14,
       );
     case "steel":
-      return new MeshStandardMaterial({ color: new Color("#d6dbe0"), metalness: 1, roughness: 0.26, envMapIntensity: 1.1 });
+      return new MeshStandardMaterial({ color: new Color(color ?? "#d6dbe0"), metalness: 1, roughness: 0.26, envMapIntensity: 1.1 });
     case "powderCoat":
       return new MeshPhysicalMaterial({
         color: new Color(color ?? "#5f8f86"),

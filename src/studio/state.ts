@@ -6,6 +6,7 @@
 // Demo and preview contents live in memory only. The scanner has its own
 // store (src/scanner/session.ts).
 
+import { isPlainLook } from "../look/look";
 import { useSyncExternalStore } from "react";
 import type { ModelSource } from "../bottle3d/model";
 import type { Quat } from "../bottle3d/orient";
@@ -322,10 +323,10 @@ export async function keepImport(b: StudioBottle) {
   notify(`“${made.name}” is now one of your bottles.`);
 }
 
-/** Charms put on a bottle before it was kept go with it. */
+/** Charms and the look put on a bottle before it was kept go with it. */
 async function keepCharms(b: StudioBottle, dbId: number) {
-  if (b.charms?.placements.length || b.charms?.points.length) {
-    const set = b.charms;
+  const set = b.charms;
+  if (set && (set.placements.length || set.points.length || !isPlainLook(set.look))) {
     await backendCall((be) => be.saveCharmDesign(dbId, null, set));
   }
 }

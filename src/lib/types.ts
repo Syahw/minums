@@ -90,10 +90,40 @@ export interface HookPoint {
   at: Vec3;
 }
 
+/** A recoloured or refinished part of the bottle (`body`, `cap`, …). */
+export interface PartLook {
+  part: string;
+  /** `#rrggbb`; absent keeps the part's own colour. */
+  color?: string | null;
+  /** A finish id (see `look/finishes.ts`); absent keeps the part's own material. */
+  finish?: string | null;
+}
+
+/** A sticker on the bottle, in cylindrical bottle coordinates. */
+export interface StickerPlacement {
+  key: string;
+  stickerId: string;
+  /** Angle round the bottle (rad, as `azimuthOf`) and height (0 = base, 1 = top). */
+  angle: number;
+  y: number;
+  /** Turn on the surface (rad). */
+  rotation: number;
+  /** 1 = standard size. */
+  size: number;
+}
+
+/** How a design restyles the bottle itself. */
+export interface Look {
+  parts: PartLook[];
+  stickers: StickerPlacement[];
+}
+
 /** What a design puts on the bottle. */
 export interface CharmSet {
   placements: CharmPlacement[];
   points: HookPoint[];
+  /** Missing on designs saved before looks existed. */
+  look?: Look;
 }
 
 /** A charm the user has earned. */

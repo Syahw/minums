@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottleSilhouette } from "../components/bottle/BottleSilhouette";
-import type { CharmProps, ViewerHandle, ViewerState } from "../components/bottle/BottleViewer";
+import type { CharmProps, StickerEditProps, ViewerHandle, ViewerState } from "../components/bottle/BottleViewer";
+import type { Look } from "../look/look";
 import type { Anchor } from "../charms/anchors";
 import { setDropZone } from "./charms/drag";
 import { repoFor } from "./charms/repo";
 import * as charms from "./charms/store";
-import type { Design } from "../charms/design";
+import { asDesign } from "../charms/design";
 import { BottleIcon, EyeIcon, FocusIcon, RotateIcon, WavesIcon } from "../components/ui/Icons";
 import { rememberProfile, selected, setStudio, updateBottle, useStudio, type StudioBottle } from "./state";
 
@@ -20,7 +21,7 @@ export function ViewerStage() {
   const viewer = useStudio((s) => s.viewer);
   const handle = useRef<ViewerHandle>(null);
   const [attempt, setAttempt] = useState(0);
-  const charmProps = useCharmProps(bottle, handle);
+  const { charms: charmProps, look, stickerEdit } = useCustomise(bottle, handle);
   const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
 
   const onState = useCallback(
@@ -53,6 +54,8 @@ export function ViewerStage() {
             pan
             onState={onState}
             charms={charmProps}
+            look={look}
+            stickerEdit={stickerEdit}
             className="absolute inset-0"
             label={`${bottle.name}, ${Math.round(fill * 100)}% full. Drag to rotate.`}
           />
@@ -119,11 +122,16 @@ export function ViewerStage() {
 
 function StageHint() {
   const editing = useStudio((s) => s.mode === "charms");
+  const section = charms.useCharms((s) => s.section);
   const addingPoint = charms.useCharms((s) => s.addingPoint);
   const dragging = charms.useCharms((s) => !!s.drag);
   const text = !editing
     ? "Drag to rotate · Scroll to zoom · Right-drag to pan · Click to swirl"
-    : addingPoint
+    : section === "style"
+      ? "Pick a part and a colour or finish · Drag to rotate"
+      : section === "stickers"
+        ? "Click a sticker to adjust it, drag it to move it · Drag elsewhere to rotate"
+        : addingPoint
       ? "Click the bottle where the new hook point should go · Esc to cancel"
       : dragging
         ? "Drop it on a glowing ring or point"
@@ -135,15 +143,20 @@ function StageHint() {
   );
 }
 
-const BARE: Design = { placements: [], points: [] };
 
 /**
- * The charms on the stage: the design the bottle wears when viewing, the draft
- * (and a previewed charm) when customising, with editing switched on.
+ * What's on the stage: the design the bottle wears when viewing, the draft
+ * (and a previewed charm) when customising, with editing switched on for the
+ * open section (charms or stickers).
  */
-function useCharmProps(bottle: StudioBottle, handle: React.RefObject<ViewerHandle | null>): CharmProps {
+function useCustomise(
+  bottle: StudioBottle,
+  handle: React.RefObject<ViewerHandle | null>,
+): { charms: CharmProps; look: Look; stickerEdit: StickerEditProps | null } {
   const editing = useStudio((s) => s.mode === "charms");
-  const saved = (bottle.charms as Design | null | undefined) ?? BARE;
+  const section = charms.useCharms((s) => s.section);
+  const stickerKey = charms.useCharms((s) => s.stickerKey);
+  const saved = useMemo(() => asDesign(bottle.charms), [bottle.charms]);
   const draft = charms.useCharms((s) => s.draft);
   const preview = charms.useCharms((s) => s.preview);
   const selectedKey = charms.useCharms((s) => s.selectedKey);
@@ -162,19 +175,21 @@ function useCharmProps(bottle: StudioBottle, handle: React.RefObject<ViewerHandl
   useEffect(() => {
     if (!editing) return;
     charms.setFacingSource(() => handle.current?.facing() ?? 0);
+    return () => charms.setFacingSource(null);
+  }, [editing, handle]);
+  const charmEditing = editing && section === "charms";
+  useEffect(() => {
+    if (!charmEditing) return;
     const off = setDropZone({
       over: (x, y) => handle.current?.charmDragOver(x, y) ?? null,
       end: () => handle.current?.charmDragEnd(),
     });
-    return () => {
-      off();
-      charms.setFacingSource(null);
-    };
-  }, [editing, handle]);
+    return off;
+  }, [charmEditing, handle]);
 
   const edit = useMemo(
     () =>
-      editing
+      charmEditing
         ? {
             onSelect: (key: string | null) => {
               if (key && key === charms.getCharms().preview?.key) return;
@@ -188,21 +203,30 @@ function useCharmProps(bottle: StudioBottle, handle: React.RefObject<ViewerHandl
             onAddPoint: charms.addPoint,
           }
         : null,
-    [editing],
+    [charmEditing],
   );
+  const stickerEvents = useMemo(
+    () => (editing && section === "stickers" ? { onSelect: charms.selectSticker, onMove: charms.moveSticker } : null),
+    [editing, section],
+  );
+  const stickerEdit = useMemo(() => (stickerEvents ? { events: stickerEvents, selectedKey: stickerKey } : null), [stickerEvents, stickerKey]);
 
   const design = editing ? draft : saved;
   const placements = useMemo(() => (editing && preview ? [...draft.placements, preview] : design.placements), [editing, preview, draft, design]);
   return {
-    placements,
-    points: design.points,
-    edit,
-    selectedKey: editing ? selectedKey : null,
-    addingPoint: editing && addingPoint,
-    pop: editing ? pop : null,
-    onAnchors: (a) => {
-      charms.setCharms({ anchors: a });
+    charms: {
+      placements,
+      points: design.points,
+      edit,
+      selectedKey: charmEditing ? selectedKey : null,
+      addingPoint: charmEditing && addingPoint,
+      pop: editing ? pop : null,
+      onAnchors: (a) => {
+        charms.setCharms({ anchors: a });
+      },
     },
+    look: design.look,
+    stickerEdit,
   };
 }
 

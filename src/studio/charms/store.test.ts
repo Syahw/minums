@@ -196,3 +196,68 @@ describe("charm store", () => {
     expect(s.draft.placements[0].anchorId).toBe("neck_anchor");
   });
 });
+
+describe("the look in a design", () => {
+  const look = () => store.getCharms().draft.look;
+
+  it("saves colours, finishes and stickers with the design, and restores them", async () => {
+    store.stylePart("body", { color: "#ff8fa3", finish: "matte" });
+    store.addSticker("leaf");
+    expect(store.isDirty()).toBe(true);
+    await store.save();
+    expect(store.isDirty()).toBe(false);
+    const saved = store.getCharms().designs[0];
+    expect(saved.look?.parts).toEqual([{ part: "body", color: "#ff8fa3", finish: "matte" }]);
+    expect(saved.look?.stickers.map((s) => s.stickerId)).toEqual(["leaf"]);
+    // Leaving and coming back shows the saved look.
+    store.close();
+    await open("bottle-1");
+    expect(look().parts).toEqual([{ part: "body", color: "#ff8fa3", finish: "matte" }]);
+    expect(look().stickers).toHaveLength(1);
+  });
+
+  it("undoes one step at a time, and a slider drag is one step", () => {
+    store.addSticker("leaf");
+    const key = look().stickers[0].key;
+    for (const size of [1.1, 1.2, 1.3]) store.updateSticker(key, { size }, `size:${key}`);
+    store.updateSticker(key, { rotation: 1 }, `turn:${key}`);
+    expect(look().stickers[0]).toMatchObject({ size: 1.3, rotation: 1 });
+    store.undo();
+    expect(look().stickers[0]).toMatchObject({ size: 1.3, rotation: 0 });
+    store.undo();
+    expect(look().stickers[0].size).toBe(1);
+    store.undo();
+    expect(look().stickers).toHaveLength(0);
+    expect(store.getCharms().history).toHaveLength(0);
+  });
+
+  it("reset can be undone, and switching designs clears the history", async () => {
+    store.stylePart("cap", { finish: "steel" });
+    store.reset();
+    expect(look().parts).toEqual([]);
+    store.undo();
+    expect(look().parts).toEqual([{ part: "cap", finish: "steel" }]);
+    await store.save();
+    await store.switchTo(null);
+    expect(store.getCharms().history).toEqual([]);
+  });
+
+  it("removes and swaps stickers, keeping the spot", () => {
+    store.addSticker("leaf");
+    const before = look().stickers[0];
+    store.swapSticker(before.key, "daisy");
+    expect(look().stickers[0]).toEqual({ ...before, stickerId: "daisy" });
+    store.removeSticker(before.key);
+    expect(look().stickers).toEqual([]);
+    expect(store.getCharms().stickerKey).toBeNull();
+  });
+});
+
+describe("accessories", () => {
+  it("are free: they go on without being earned", () => {
+    store.syncUnlocks([]);
+    store.equip("teddy");
+    store.equip("bow");
+    expect(shown()).toEqual(["bow"]);
+  });
+});

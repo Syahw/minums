@@ -4,6 +4,7 @@
 // by the browser preview's mock backend and for bottles that aren't saved yet.
 
 import type { CharmDesign, CharmSet } from "../lib/types";
+import { tidyLook } from "../look/look";
 
 export interface DesignBook {
   designs: CharmDesign[];
@@ -21,6 +22,7 @@ export function tidySet(set: CharmSet): CharmSet {
   return copy({
     placements: set.placements.slice(0, MAX_CHARMS).map((p) => ({ ...p, scale: Math.max(0.6, Math.min(1.6, p.scale)) })),
     points: set.points.slice(0, MAX_POINTS),
+    look: tidyLook(set.look),
   });
 }
 
@@ -45,7 +47,7 @@ export const listDesigns = (book: DesignBook, bottleId: number) => copy(book.des
 
 export function wornSet(book: DesignBook, bottleId: number): CharmSet | null {
   const d = book.designs.find((x) => x.bottleId === bottleId && x.active);
-  return d ? copy({ placements: d.placements, points: d.points }) : null;
+  return d ? copy({ placements: d.placements, points: d.points, look: tidyLook(d.look) }) : null;
 }
 
 /** Save into design `id`, or as a new design the bottle wears. */

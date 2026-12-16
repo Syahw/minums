@@ -10,7 +10,17 @@ export type MaterialKey = "clearPlastic" | "glass" | "steel" | "powderCoat" | "c
 
 export interface Segment {
   material: MaterialKey;
+  /** Which customisable part this is (`PartDef.id`). */
+  part: string;
   points: Profile;
+}
+
+/** A part of the bottle the user can recolour and refinish. */
+export interface PartDef {
+  id: string;
+  label: string;
+  /** It wraps the water (so an opaque finish hides it and see-through applies). */
+  wall?: boolean;
 }
 
 export interface SampleBottle {
@@ -27,6 +37,8 @@ export interface SampleBottle {
   opaque: boolean;
   /** Colours for materials that vary per bottle. */
   colors: Partial<Record<MaterialKey, string>>;
+  /** Customisable parts, in the order the Studio lists them. */
+  parts: PartDef[];
   extras?: "loop-handle"[];
   /** A swatch for 2D cards. */
   swatch: string;
@@ -53,6 +65,7 @@ export const SAMPLES: SampleBottle[] = [
     segments: [
       {
         material: "clearPlastic",
+        part: "body",
         points: [
           [0, 0],
           [3.0, 0],
@@ -69,6 +82,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "capPlastic",
+        part: "cap",
         points: [
           [2.25, 21.2],
           [2.58, 21.2],
@@ -80,6 +94,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "silicone",
+        part: "spout",
         points: [
           [1.15, 24.85],
           [1.02, 25.5],
@@ -91,6 +106,11 @@ export const SAMPLES: SampleBottle[] = [
     cavity: { wall: 0.16, base: 0.38, top: 20.9 },
     opaque: false,
     colors: { clearPlastic: "#9fd8ff", capPlastic: "#1c2229", silicone: "#5ad8ff" },
+    parts: [
+      { id: "body", label: "Body", wall: true },
+      { id: "cap", label: "Cap" },
+      { id: "spout", label: "Spout" },
+    ],
     swatch: "#7cc8f5",
   },
   {
@@ -103,6 +123,7 @@ export const SAMPLES: SampleBottle[] = [
     segments: [
       {
         material: "steel",
+        part: "trim",
         points: [
           [0, 0],
           [3.85, 0],
@@ -113,6 +134,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "powderCoat",
+        part: "body",
         points: [
           [4.2, 0.95],
           [4.2, 21.7],
@@ -120,6 +142,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "steel",
+        part: "trim",
         points: [
           [4.2, 21.7],
           ...curve(21.9, 24.5, 12, (t) => lerp(4.2, 3.05, ease(t))),
@@ -128,6 +151,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "capPlastic",
+        part: "lid",
         points: [
           [3.05, 25.0],
           [3.26, 25.0],
@@ -142,6 +166,12 @@ export const SAMPLES: SampleBottle[] = [
     opaque: true,
     colors: { powderCoat: "#5f8f86", capPlastic: "#20262c" },
     extras: ["loop-handle"],
+    parts: [
+      { id: "body", label: "Body", wall: true },
+      { id: "trim", label: "Trim", wall: true },
+      { id: "lid", label: "Lid" },
+      { id: "handle", label: "Handle" },
+    ],
     swatch: "#5f8f86",
   },
   {
@@ -154,6 +184,7 @@ export const SAMPLES: SampleBottle[] = [
     segments: [
       {
         material: "glass",
+        part: "body",
         points: [
           [0, 0],
           [2.7, 0],
@@ -170,6 +201,7 @@ export const SAMPLES: SampleBottle[] = [
       },
       {
         material: "wood",
+        part: "stopper",
         points: [
           [1.76, 16.5],
           [1.46, 16.5],
@@ -183,9 +215,30 @@ export const SAMPLES: SampleBottle[] = [
     cavity: { wall: 0.2, base: 0.48, top: 15.7 },
     opaque: false,
     colors: { glass: "#e8fbf6", wood: "#b9895a" },
+    parts: [
+      { id: "body", label: "Body", wall: true },
+      { id: "stopper", label: "Stopper" },
+    ],
     swatch: "#a7d9cc",
   },
 ];
+
+/** Each material's colour when a bottle doesn't choose one. */
+export const DEFAULT_COLOR: Record<MaterialKey, string> = {
+  clearPlastic: "#bfe6ff",
+  glass: "#f1fbff",
+  steel: "#d6dbe0",
+  powderCoat: "#5f8f86",
+  capPlastic: "#1c2229",
+  silicone: "#5ad8ff",
+  wood: "#b9895a",
+};
+
+/** A part's own colour on a sample bottle. */
+export function partColor(b: SampleBottle, part: string): string {
+  const key: MaterialKey | undefined = part === "handle" ? "capPlastic" : b.segments.find((s) => s.part === part)?.material;
+  return key ? (b.colors[key] ?? DEFAULT_COLOR[key]) : "#cccccc";
+}
 
 export function sampleById(id: string): SampleBottle | undefined {
   return SAMPLES.find((s) => s.id === id);

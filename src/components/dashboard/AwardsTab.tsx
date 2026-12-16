@@ -61,7 +61,7 @@ export function AwardsTab() {
 
 /** The charm an achievement earns, as a little keyring tag. */
 function CharmReward({ achievement, earned }: { achievement: string; earned: boolean }) {
-  const charm = CHARMS.find((c) => c.unlock.achievement === achievement);
+  const charm = CHARMS.find((c) => c.unlock?.achievement === achievement);
   if (!charm) return null;
   return (
     <div

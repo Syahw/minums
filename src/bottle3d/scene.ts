@@ -17,6 +17,7 @@ import {
   PMREMGenerator,
   Scene,
   SRGBColorSpace,
+  type Material,
   type Texture,
   DirectionalLight,
   WebGLRenderer,
@@ -26,8 +27,12 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { CharmEditor, type EditorEvents } from "../charms/editor";
 import { CharmLibrary } from "../charms/library";
 import { CharmManager, type Placement } from "../charms/manager";
+import { EMPTY_LOOK, type Look } from "../look/look";
+import { applyLook, clearLook } from "./look";
 import { setSeeThrough } from "./materials";
 import type { BottleModel } from "./model";
+import { StickerEditor, type StickerEvents } from "./stickerEditor";
+import { StickerLayer } from "./stickers";
 import { WaterVolume } from "./water";
 
 export interface SceneOptions {
@@ -64,6 +69,12 @@ export class BottleScene {
   private model: BottleModel | null = null;
   private water: WaterVolume | null = null;
   private seeThrough = true;
+  /** The look on the bottle, and what it makes of the shell (see `applyLook`). */
+  private look: Look = EMPTY_LOOK;
+  private shell: Material[] = [];
+  private isOpaque = false;
+  readonly stickers: StickerLayer;
+  private stickerEditor: StickerEditor | null = null;
   private autoRotate: boolean;
   private raf = 0;
   private last = 0;
@@ -87,6 +98,8 @@ export class BottleScene {
     this.autoRotate = !!opts.autoRotate;
     this.charms = new CharmManager(this.charmLib, !!opts.reducedMotion, () => this.invalidate());
     this.scene.add(this.charms.group);
+    this.stickers = new StickerLayer(() => this.invalidate());
+    this.scene.add(this.stickers.group);
     // At 2× and above the pixels are already fine enough; 4× multisampled
     // colour and depth buffers would more than double the canvas's GPU memory.
     const dpr = Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 2);
@@ -162,7 +175,8 @@ export class BottleScene {
     this.water = new WaterVolume(model.cavity, !!this.opts.reducedMotion);
     this.water.setFill(fill, false);
     this.scene.add(this.water.group);
-    setSeeThrough(model.shell, model.opaque && this.seeThrough);
+    this.restyle();
+    this.stickers.setBottle(model.root, model.radius, model.heightCm);
     this.charms.setBottle(model.outline, model.anchorHints, model.heightCm);
     const s = model.radius * 3.4;
     this.shadow.scale.set(s, s, 1);
@@ -184,8 +198,34 @@ export class BottleScene {
 
   setSeeThrough(on: boolean) {
     this.seeThrough = on;
-    if (this.model) setSeeThrough(this.model.shell, this.model.opaque && on);
+    if (this.model) setSeeThrough(this.shell, this.isOpaque && on);
     this.invalidate();
+  }
+
+  /** Recolour, refinish and sticker the bottle. Kept across model changes. */
+  setLook(look: Look) {
+    const partsChanged = JSON.stringify(look.parts) !== JSON.stringify(this.look.parts);
+    this.look = look;
+    if (this.model && partsChanged) this.restyle();
+    this.stickers.set(look.stickers);
+    this.invalidate();
+  }
+
+  /** Whether the bottle (as styled) hides its water, so see-through mode applies. */
+  get opaque(): boolean {
+    return this.isOpaque;
+  }
+
+  /** Turn on sticker editing (select and drag). Calling it again updates the handlers. */
+  editStickers(events: StickerEvents) {
+    if (this.stickerEditor) this.stickerEditor.setEvents(events);
+    else this.stickerEditor = new StickerEditor({ camera: this.camera, canvas: this.canvas, controls: this.controls, stickers: this.stickers }, events);
+  }
+
+  stopEditingStickers() {
+    this.stickerEditor?.dispose();
+    this.stickerEditor = null;
+    this.stickers.select(null);
   }
 
   setAutoRotate(on: boolean) {
@@ -275,6 +315,8 @@ export class BottleScene {
     this.stopEditingCharms();
     this.controls.dispose();
     this.clearModel();
+    this.stopEditingStickers();
+    this.stickers.dispose();
     this.charms.dispose();
     this.charmLib.dispose();
     this.shadow.geometry.dispose();
@@ -288,9 +330,26 @@ export class BottleScene {
 
   // ── internals ───────────────────────────────────────────────────────────
 
+  /** Apply the look's parts to the model and redo see-through for the new shell. */
+  private restyle() {
+    const model = this.model;
+    if (!model) return;
+    // Put the current shell back as it was before its materials are swapped.
+    setSeeThrough(this.shell, false);
+    const r = applyLook(model, this.look);
+    this.shell = r.shell;
+    this.isOpaque = r.opaque;
+    setSeeThrough(this.shell, this.isOpaque && this.seeThrough);
+  }
+
   private clearModel() {
     this.shadow.visible = false;
     if (this.model) {
+      setSeeThrough(this.shell, false);
+      this.shell = [];
+      this.isOpaque = false;
+      this.stickers.setBottle(null);
+      clearLook(this.model);
       this.scene.remove(this.model.root);
       this.model.dispose();
       this.model = null;

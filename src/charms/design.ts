@@ -4,6 +4,8 @@
 
 import { azimuthOf, hookOn, type Anchor, type AnchorId, type Vec3 } from "./anchors";
 import { freeAngle } from "./snapping";
+import type { CharmSet } from "../lib/types";
+import { EMPTY_LOOK, sameLook, tidyLook, type Look } from "../look/look";
 
 /** One charm on a bottle, as stored. */
 export interface Placement {
@@ -31,9 +33,15 @@ export interface CustomPoint {
 export interface Design {
   placements: Placement[];
   points: CustomPoint[];
+  /** Part colours and finishes, and stickers. */
+  look: Look;
 }
 
-export const EMPTY_DESIGN: Design = { placements: [], points: [] };
+export const EMPTY_DESIGN: Design = { placements: [], points: [], look: EMPTY_LOOK };
+
+/** A design from stored data (designs saved before looks have none). */
+export const asDesign = (set: CharmSet | null | undefined): Design =>
+  set ? cloneDesign({ placements: set.placements as Placement[], points: set.points, look: tidyLook(set.look) }) : EMPTY_DESIGN;
 export const SCALE_RANGE = [0.6, 1.6] as const;
 export const MAX_EQUIPPED = 6;
 export const MAX_POINTS = 4;
@@ -81,10 +89,10 @@ export function newPlacement(charmId: string, anchorId: AnchorId, position: Vec3
   return { key: charmId, charmId, anchorId, position, rotation: [0, 0, 0], scale: 1, swing: 1 };
 }
 
-/** Same design? (Order of charms doesn't matter.) */
+/** Same design? (Order of charms, parts and stickers doesn't matter.) */
 export function sameDesign(a: Design, b: Design): boolean {
   const norm = (d: Design) => JSON.stringify({ p: [...d.placements].sort((x, y) => x.key.localeCompare(y.key)), q: d.points });
-  return norm(a) === norm(b);
+  return norm(a) === norm(b) && sameLook(a.look, b.look);
 }
 
 export const cloneDesign = (d: Design): Design => JSON.parse(JSON.stringify(d)) as Design;

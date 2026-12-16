@@ -1,7 +1,8 @@
-import type { Material, Object3D } from "three";
+import type { Material, Mesh, Object3D } from "three";
 import type { AnchorHints } from "../charms/anchors";
 import type { Quat } from "./orient";
 import type { Profile } from "./profile";
+import type { MaterialKey } from "./samples";
 
 /**
  * What the scene needs from any bottle, whatever produced it (a sample, an
@@ -25,7 +26,25 @@ export interface BottleModel {
   anchorHints?: AnchorHints;
   /** Real height, when known, so charms are life-size. */
   heightCm?: number;
+  /** Parts a look can recolour and refinish (models with known parts only). */
+  parts?: ModelPart[];
   dispose(): void;
+}
+
+/** A recolourable part: its meshes and the material it has by default. */
+export interface ModelPart {
+  id: string;
+  label: string;
+  /** Wraps the water. */
+  wall: boolean;
+  meshes: Mesh[];
+  /** The part's own material (owned and disposed by the model). */
+  base: Material;
+  material: MaterialKey;
+  /** Its own colour, for a new finish when no colour is chosen. */
+  color: string;
+  /** Its own material is see-through. */
+  clear: boolean;
 }
 
 export interface ModelStats {

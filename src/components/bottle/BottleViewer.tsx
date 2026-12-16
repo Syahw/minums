@@ -10,6 +10,8 @@ import { BottleScene, webglAvailable } from "../../bottle3d/scene";
 import type { Anchor } from "../../charms/anchors";
 import type { CustomPoint, Placement } from "../../charms/design";
 import type { DropTarget, EditorEvents } from "../../charms/editor";
+import type { StickerEvents } from "../../bottle3d/stickerEditor";
+import { EMPTY_LOOK, type Look } from "../../look/look";
 
 export type ViewerState =
   | { status: "loading" }
@@ -49,6 +51,12 @@ export interface CharmProps {
   onAnchors?: (anchors: Anchor[]) => void;
 }
 
+/** Editing stickers on the bottle (Studio's Stickers section). */
+export interface StickerEditProps {
+  events: StickerEvents;
+  selectedKey: string | null;
+}
+
 interface Props {
   source: ModelSource;
   /** 0…1 by volume. */
@@ -62,6 +70,10 @@ interface Props {
   maxTextureSize?: number;
   onState?: (s: ViewerState) => void;
   charms?: CharmProps;
+  /** Colours, finishes and stickers. */
+  look?: Look;
+  /** When set, stickers can be selected and dragged (charm editing should be off). */
+  stickerEdit?: StickerEditProps | null;
   className?: string;
   label?: string;
 }
@@ -69,7 +81,22 @@ interface Props {
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
-  { source, fill, seeThrough = true, autoRotate = false, interactive = true, pan = false, maxPixelRatio, maxTextureSize, onState, charms, className, label },
+  {
+    source,
+    fill,
+    seeThrough = true,
+    autoRotate = false,
+    interactive = true,
+    pan = false,
+    maxPixelRatio,
+    maxTextureSize,
+    onState,
+    charms,
+    look = EMPTY_LOOK,
+    stickerEdit,
+    className,
+    label,
+  },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -78,6 +105,10 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
   fillRef.current = fill;
   const onStateRef = useRef(onState);
   onStateRef.current = onState;
+  const lookRef = useRef(look);
+  lookRef.current = look;
+  /** The last "ready" state, re-sent when the look changes whether the bottle is opaque. */
+  const ready = useRef<Extract<ViewerState, { status: "ready" }> | null>(null);
 
   useImperativeHandle(ref, () => ({
     swirl: () => scene.current?.swirl(),
@@ -125,21 +156,24 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
     const s = scene.current;
     if (!s) return;
     let stale = false;
+    ready.current = null;
     onStateRef.current?.({ status: "loading" });
     loadSource(source, 4, maxTextureSize)
       .then(({ model, glb, orientation }) => {
         if (stale || scene.current !== s) return model.dispose();
+        s.setLook(lookRef.current);
         s.setModel(model, fillRef.current);
         anchorsRef.current?.([...s.charms.anchors]);
-        onStateRef.current?.({
+        ready.current = {
           status: "ready",
           stats: model.stats,
           glb,
           outline: model.outline,
           cavity: model.cavity,
-          opaque: model.opaque,
+          opaque: s.opaque,
           orientation,
-        });
+        };
+        onStateRef.current?.(ready.current);
       })
       .catch((e) => {
         if (stale) return;
@@ -188,6 +222,27 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
   useEffect(() => {
     if (pop) scene.current?.charms.pop(pop.key);
   }, [pop]);
+
+  // The look: part colours and finishes, and stickers.
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    s.setLook(look);
+    const r = ready.current;
+    if (r && r.opaque !== s.opaque) {
+      ready.current = { ...r, opaque: s.opaque };
+      onStateRef.current?.(ready.current);
+    }
+  }, [look]);
+  const stickerEvents = stickerEdit?.events;
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    if (stickerEvents) s.editStickers(stickerEvents);
+    else s.stopEditingStickers();
+  }, [stickerEvents]);
+  const stickerKey = stickerEdit?.selectedKey ?? null;
+  useEffect(() => scene.current?.stickers.select(stickerKey), [stickerKey, look]);
 
   useEffect(() => scene.current?.setFill(fill), [fill]);
   useEffect(() => scene.current?.setSeeThrough(seeThrough), [seeThrough]);

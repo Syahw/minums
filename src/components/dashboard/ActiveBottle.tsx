@@ -3,6 +3,7 @@
 // disposes the renderer) or as a flat drawing when 3D is off or unavailable.
 // The water shows what's *in the bottle*, not today's intake.
 
+import { tidyLook, type Look } from "../../look/look";
 import { lazy, Suspense, useMemo, useState } from "react";
 import type { ModelSource } from "../../bottle3d/model";
 import type { Profile } from "../../bottle3d/profile";
@@ -38,6 +39,13 @@ function useCharms(b: Bottle): CharmProps | undefined {
   );
 }
 
+/** The colours, finishes and stickers the bottle wears, stable while they don't change. */
+function useLook(b: Bottle): Look {
+  const key = JSON.stringify(b.charms?.look ?? null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => tidyLook(b.charms?.look), [key]);
+}
+
 /** A model source that stays the same object while the bottle's model doesn't change. */
 function useSource(b: Bottle): ModelSource {
   const orientation = b.profile?.orientation ?? null;
@@ -61,6 +69,7 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
   const shape = shapeOf(bottle);
   const source = useSource(bottle);
   const charms = useCharms(bottle);
+  const look = useLook(bottle);
   const [state, setState] = useState<ViewerState>({ status: "loading" });
   // No WebGL, or the model failed: draw it flat instead.
   const failed = state.status === "error";
@@ -95,6 +104,7 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
           maxTextureSize={512}
           onState={setState}
           charms={charms}
+          look={look}
           className="absolute inset-0"
           label={`${bottle.name}, ${Math.round(fill * 100)}% full. Drag to turn it.`}
         />

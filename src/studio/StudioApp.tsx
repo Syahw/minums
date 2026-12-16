@@ -92,7 +92,7 @@ export function StudioApp() {
                 className="chip h-[30px]"
                 data-accent="true"
                 onClick={() => {
-                  if (isDirty(getCharms())) notify("Your unsaved charm changes are kept until you save or reset them.");
+                  if (isDirty(getCharms())) notify("Your unsaved changes are kept until you save or reset them.");
                   setStudio({ mode: "view" });
                 }}
               >
@@ -102,8 +102,8 @@ export function StudioApp() {
             {mode === "view" && (
               <>
                 <ImportButton />
-                <button className="ghost" onClick={() => setStudio({ mode: "charms" })} title="Hang charms on this bottle">
-                  <SparkleIcon size={14} /> Charms
+                <button className="ghost" onClick={() => setStudio({ mode: "charms" })} title="Colours, finishes, stickers and charms">
+                  <SparkleIcon size={14} /> Customise
                 </button>
                 <button className="chip ml-1 h-[30px]" data-accent="true" onClick={() => setStudio({ mode: "scan" })}>
                   <ScanIcon size={15} /> {scanPhotos > 0 ? `Resume scan · ${scanPhotos}` : "Scan a bottle"}

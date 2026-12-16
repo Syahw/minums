@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.0 to build installers for macOS (Apple Silicon + Intel)
-# and Windows, attached to a draft GitHub Release.
+# and Windows, attached to a draft GitHub Release; the tidy job then renames
+# the files (see scripts/tidy-release.sh). Publish the draft to ship it.
 on:
   push:
     tags: ["v*"]
@@ -52,3 +53,16 @@ jobs:
           prerelease: false
           # The release config switches on signed updater artifacts + latest.json.
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+
+  # Friendly file names, updater files marked "updater-", .sig files removed
+  # (their signatures live in latest.json) and a download table in the notes.
+  tidy:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/tidy-release.sh "${{ github.ref_name }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

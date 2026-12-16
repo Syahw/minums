@@ -26,6 +26,8 @@ import type {
 } from "./types";
 
 const KEY = "minums.mock.v1";
+/** A charm the Studio tab was asked to try on (see `openStudio`). */
+const STUDIO_REQUEST = "minums.mock.studioRequest";
 
 export const DEFAULT_SETTINGS: Settings = {
   dailyGoalMl: 2000,
@@ -586,14 +588,26 @@ export function createMockBackend(): Backend {
       }
       handlers.update({ state: "installing" });
     },
-    openStudio: async () => {
+    openStudio: async (charm) => {
+      // The Studio is another tab here: the request goes through localStorage.
+      if (charm) localStorage.setItem(STUDIO_REQUEST, charm);
       window.open("/studio.html", "minums-studio");
+    },
+    takeStudioRequest: async () => {
+      const charm = localStorage.getItem(STUDIO_REQUEST);
+      localStorage.removeItem(STUDIO_REQUEST);
+      return charm;
     },
     startDragging: async () => {},
     async subscribe(h) {
       subscribers.add(h);
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === STUDIO_REQUEST && e.newValue) h.studioRequest?.();
+      };
+      window.addEventListener("storage", onStorage);
       return () => {
         subscribers.delete(h);
+        window.removeEventListener("storage", onStorage);
       };
     },
   };

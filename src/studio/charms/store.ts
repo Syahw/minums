@@ -102,6 +102,8 @@ let state: CharmsState = {
   drag: null,
 };
 const listeners = new Set<() => void>();
+/** A charm to try on as soon as the bottle is ready (see `tryOn`). */
+let wanted: string | null = null;
 
 /** Which way the camera faces the bottle (an angle round it), so new charms land in view. */
 let facingSource: () => number = () => 0;
@@ -114,6 +116,7 @@ export const getCharms = () => state;
 export function setCharms(patch: Partial<CharmsState> | ((s: CharmsState) => Partial<CharmsState>)) {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
   listeners.forEach((l) => l());
+  if (wanted) flushTryOn();
 }
 
 export function useCharms<T>(sel: (s: CharmsState) => T): T {
@@ -147,9 +150,37 @@ export function syncUnlocks(earned: UserCharm[]) {
   const fresh = mine.filter((c) => !c.seen).map((c) => c.charmId).sort();
   const gained = synced ? unlocked.filter((id) => !state.unlocked.includes(id)) : [];
   synced = true;
-  if (unlocked.join() === state.unlocked.join() && fresh.join() === state.fresh.join()) return;
+  if (unlocked.join() === state.unlocked.join() && fresh.join() === state.fresh.join()) {
+    if (wanted) flushTryOn();
+    return;
+  }
   setCharms({ unlocked, fresh, ...(gained.length ? { celebrate: { ids: gained, n: ++popN } } : {}) });
   for (const id of gained) notify(`New charm unlocked: ${charmById(id)?.name ?? id}!`);
+}
+
+// ── a charm asked for from elsewhere (Awards' "Try it on") ───────────────
+
+/**
+ * Show `charmId` on the bottle being customised. It waits until the Studio
+ * knows what's earned, the bottle's designs have loaded (loading clears any
+ * preview) and its hook points are known, then previews it like a click would.
+ */
+export function tryOn(charmId: string) {
+  if (!charmById(charmId)) return;
+  wanted = charmId;
+  setCharms({ section: "charms", selectedKey: null, stickerKey: null, replacing: false, addingPoint: false });
+}
+
+function flushTryOn() {
+  const id = wanted;
+  if (!id || !synced || !state.bottleId || state.loading || !state.anchors.length) return;
+  wanted = null;
+  if (!isUnlocked(id)) {
+    const def = charmById(id);
+    notify(`${def?.name ?? id} is locked. ${def?.unlock?.requirement ?? ""}`);
+    return;
+  }
+  preview(id);
 }
 
 /** Where "the user has seen these new charms" is reported (the backend, in the app). */

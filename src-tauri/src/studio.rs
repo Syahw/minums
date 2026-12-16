@@ -3,10 +3,37 @@
 //! user opened it on purpose. It is created on demand and destroyed on close,
 //! so its WebGL context and memory are released when it's not in use.
 
+use std::sync::Mutex;
+
 use tauri::webview::{PermissionKind, PermissionResponse};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, window::Color};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, window::Color};
 
 pub const STUDIO: &str = "studio";
+/// Tells an open Studio that a request is waiting (see [`take_request`]).
+pub const EV_REQUEST: &str = "minums://studio-request";
+
+/// A charm to try on, asked for from elsewhere (Awards). Held here rather
+/// than sent in the event, so a Studio window that is still loading picks it
+/// up when it starts instead of missing it.
+static REQUEST: Mutex<Option<String>> = Mutex::new(None);
+
+/// Open the Studio, optionally to try on `charm` (a known charm id).
+pub fn open_on(app: &AppHandle, charm: Option<String>) {
+    let charm = charm.filter(|c| crate::charms::unlock_of(c).is_some());
+    let wants = charm.is_some();
+    if let Some(c) = charm {
+        *REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+    }
+    open(app);
+    if wants {
+        let _ = app.emit_to(STUDIO, EV_REQUEST, ());
+    }
+}
+
+/// The waiting request, once.
+pub fn take_request() -> Option<String> {
+    REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
 
 pub fn open(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(STUDIO) {

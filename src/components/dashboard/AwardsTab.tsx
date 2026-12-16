@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import { useState } from "react";
 import { ChallengesView } from "../awards/ChallengesView";
 import { CollectionsView } from "../awards/CollectionsView";
+import { CharmChip } from "../awards/parts";
 import { HistoryView } from "../awards/HistoryView";
 import { Empty, Loading } from "../insights/parts";
 import { useInsight } from "../insights/useInsight";
@@ -30,7 +31,7 @@ export function AwardsTab() {
     <div className="flex flex-col gap-4">
       <Segmented size="sm" label="Awards view" value={view} options={VIEWS} onChange={setView} />
       {view === "medals" ? (
-        <MedalsView />
+        <MedalsView owned={owned} />
       ) : board.state === "loading" ? (
         <Loading />
       ) : board.state === "error" ? (
@@ -53,7 +54,7 @@ const MEDAL_FILTERS: { value: MedalFilter; label: string }[] = [
   { value: "locked", label: "Still to earn" },
 ];
 
-function MedalsView() {
+function MedalsView({ owned }: { owned: string[] }) {
   const snap = useStore((s) => s.snapshot);
   const [filter, setFilter] = useState<MedalFilter>("all");
   if (!snap) return null;
@@ -114,7 +115,7 @@ function MedalsView() {
                 </motion.div>
                 <div className={`mt-1.5 text-[12px] leading-4 font-semibold ${on ? "" : "text-fg-3"}`}>{meta.title}</div>
                 <div className="text-fg-3 mt-0.5 text-[10.5px] leading-[13px]">{meta.description}</div>
-                <CharmReward achievement={meta.id} earned={on} />
+                <CharmReward achievement={meta.id} owned={owned} />
               </motion.div>
             );
           })}
@@ -133,18 +134,13 @@ function MedalsView() {
   );
 }
 
-/** The charm an achievement earns, as a little keyring tag. */
-function CharmReward({ achievement, earned }: { achievement: string; earned: boolean }) {
+/** The charm an achievement earns, as a little keyring tag (once yours, it tries it on). */
+function CharmReward({ achievement, owned }: { achievement: string; owned: string[] }) {
   const charm = CHARMS.find((c) => c.unlock?.kind === "achievement" && c.unlock.id === achievement);
   if (!charm) return null;
   return (
-    <div
-      className="mt-1.5 flex items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 text-[10px] font-medium"
-      style={{ background: "var(--surface-3)", color: earned ? "var(--text)" : "var(--text-3)" }}
-      title={earned ? `You earned the ${charm.name} charm` : `Earns the ${charm.name} charm`}
-    >
-      <img src={`/charms/${charm.id}.png`} alt="" className="h-4 w-4 object-contain" style={earned ? undefined : { filter: "grayscale(1)", opacity: 0.5 }} />
-      {charm.name}
+    <div className="mt-1.5">
+      <CharmChip id={charm.id} owned={owned.includes(charm.id)} small />
     </div>
   );
 }

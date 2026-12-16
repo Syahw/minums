@@ -26,6 +26,8 @@ export interface BackendEvents {
   summary: (s: DailySummary) => void;
   navigate: (view: string) => void;
   update: (e: UpdateEvent) => void;
+  /** The Studio was asked to try on a charm: fetch it with `takeStudioRequest`. */
+  studioRequest?: () => void;
 }
 
 /**
@@ -59,8 +61,10 @@ export interface Backend {
   /** Resolves to the new version, or null when already up to date. */
   checkForUpdate(): Promise<UpdateInfo | null>;
   installUpdate(): Promise<void>;
-  /** Open (or focus) the Bottle Studio window. */
-  openStudio(): Promise<void>;
+  /** Open (or focus) the Bottle Studio window, optionally to try on an earned charm. */
+  openStudio(charm?: string): Promise<void>;
+  /** The charm the Studio was asked to try on, if any (each request is handed out once). */
+  takeStudioRequest(): Promise<string | null>;
 
   // Bottles (contents are separate from intake; the snapshot carries the list).
   createBottle(bottle: NewBottle): Promise<Bottle>;
@@ -137,7 +141,8 @@ async function createTauriBackend(): Promise<Backend> {
     quit: () => invoke("quit_app"),
     checkForUpdate: () => invoke("check_for_update"),
     installUpdate: () => invoke("install_update"),
-    openStudio: () => invoke("open_studio"),
+    openStudio: (charm) => invoke("open_studio", { charm: charm ?? null }),
+    takeStudioRequest: () => invoke("take_studio_request"),
     createBottle: (bottle) => invoke("bottle_create", { bottle }),
     importBottle: (name, glb) => invoke("bottle_import", glb, { headers: { "x-name": encodeURIComponent(name) } }),
     updateBottle: (id, patch) => invoke("bottle_update", { id, patch }),
@@ -169,6 +174,7 @@ async function createTauriBackend(): Promise<Backend> {
         listen<DailySummary>("minums://summary", (e) => h.summary(e.payload)),
         listen<string>("minums://navigate", (e) => h.navigate(e.payload)),
         listen<UpdateEvent>("minums://update", (e) => h.update(e.payload)),
+        listen("minums://studio-request", () => h.studioRequest?.()),
       ]);
       return () => offs.forEach((off) => off());
     },

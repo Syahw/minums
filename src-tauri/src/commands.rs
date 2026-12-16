@@ -146,9 +146,15 @@ pub async fn install_update(app: AppHandle) -> Res<()> {
 }
 
 #[tauri::command]
-pub async fn open_studio(app: AppHandle) -> Res<()> {
-    crate::studio::open(&app);
+pub async fn open_studio(app: AppHandle, charm: Option<String>) -> Res<()> {
+    crate::studio::open_on(&app, charm);
     Ok(())
+}
+
+/// A charm the Studio was asked to try on (taken once).
+#[tauri::command]
+pub async fn take_studio_request() -> Res<Option<String>> {
+    Ok(crate::studio::take_request())
 }
 
 // ── Bottle Studio scanner: photo sets on disk ───────────────────────────

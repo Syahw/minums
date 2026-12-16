@@ -2,6 +2,7 @@
 
 import { charmById } from "../../charms/catalog";
 import { fmtMl } from "../../lib/format";
+import { call } from "../../lib/store";
 import type { Challenge } from "../../lib/types";
 import { CheckIcon } from "../ui/Icons";
 import { ProgressBar } from "../ui/ProgressBar";
@@ -51,19 +52,46 @@ export function ChallengeCard({ c }: { c: Challenge }) {
   );
 }
 
-/** A charm as a little keyring tag: its picture and name, greyed until it's yours. */
-export function CharmChip({ id, owned, label }: { id: string; owned: boolean; label?: string }) {
+/** Open the Bottle Studio with an earned charm previewed on the bottle. */
+export const tryOn = (charmId: string) => void call((b) => b.openStudio(charmId));
+
+/**
+ * A charm as a little keyring tag: its picture and name, greyed until it's
+ * yours. Once it's yours, clicking it tries it on in the Bottle Studio.
+ */
+export function CharmChip({ id, owned, label, small }: { id: string; owned: boolean; label?: string; small?: boolean }) {
   const def = charmById(id);
   if (!def) return null;
-  return (
-    <span
-      className="flex shrink-0 items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 text-[10.5px] font-medium"
-      style={{ background: "var(--surface-3)", color: owned ? "var(--text)" : "var(--text-3)" }}
-      title={owned ? `${def.name} is yours` : `Earns the ${def.name} charm`}
-    >
-      <img src={`/charms/${def.id}.png`} alt="" className="h-5 w-5 object-contain" style={owned ? undefined : { filter: "grayscale(1)", opacity: 0.55 }} />
+  const body = (
+    <>
+      <img
+        src={`/charms/${def.id}.png`}
+        alt=""
+        className={`${small ? "h-4 w-4" : "h-5 w-5"} object-contain`}
+        style={owned ? undefined : { filter: "grayscale(1)", opacity: 0.55 }}
+      />
       {label ?? def.name}
       {owned && <CheckIcon size={10} strokeWidth={3} style={{ color: "var(--aqua)" }} />}
-    </span>
+    </>
+  );
+  const cls = `flex shrink-0 items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 font-medium ${small ? "text-[10px]" : "text-[10.5px]"}`;
+  if (!owned) {
+    return (
+      <span className={cls} style={{ background: "var(--surface-3)", color: "var(--text-3)" }} title={`Earns the ${def.name} charm`}>
+        {body}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${cls} hover:brightness-125 focus-visible:outline-2 focus-visible:outline-[var(--aqua)]`}
+      style={{ background: "var(--surface-3)", color: "var(--text)" }}
+      title={`${def.name} is yours. Try it on in the Bottle Studio`}
+      aria-label={`Try ${def.name} on in the Bottle Studio`}
+      onClick={() => tryOn(def.id)}
+    >
+      {body}
+    </button>
   );
 }

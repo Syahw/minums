@@ -9,7 +9,7 @@ import { loadSets, useScan } from "../scanner/session";
 import { initRecon } from "./recon";
 import { BottleList } from "./BottleList";
 import { CharmPanel } from "./charms/CharmPanel";
-import { isDirty, getCharms, setSeenSink, syncUnlocks } from "./charms/store";
+import { isDirty, getCharms, setSeenSink, syncUnlocks, tryOn } from "./charms/store";
 import { SidePanel } from "./SidePanel";
 import { addImported, markCharmsSeen, notify, setStudio, syncBottles, useStudio } from "./state";
 import { ViewerStage } from "./ViewerStage";
@@ -42,6 +42,13 @@ export function StudioApp() {
     let disposed = false;
     (async () => {
       const b = await getBackend();
+      // Awards' "Try it on": customise the bottle and show the charm on it.
+      const takeRequest = async () => {
+        const charm = await b.takeStudioRequest();
+        if (!charm || disposed) return;
+        setStudio({ mode: "charms" });
+        tryOn(charm);
+      };
       const unsub = await b.subscribe({
         snapshot: setSnap,
         logged: () => {},
@@ -49,10 +56,12 @@ export function StudioApp() {
         summary: () => {},
         navigate: () => {},
         update: () => {},
+        studioRequest: () => void takeRequest(),
       });
       if (disposed) return unsub();
       off = unsub;
       setSnap(await b.getSnapshot());
+      await takeRequest();
     })().catch((e) => console.error("[minums] studio failed to start", e));
     return () => {
       disposed = true;

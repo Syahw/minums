@@ -261,3 +261,33 @@ describe("accessories", () => {
     expect(shown()).toEqual(["bow"]);
   });
 });
+
+describe("trying a charm on from Awards", () => {
+  it("waits until the bottle is ready, then previews it", async () => {
+    store.close();
+    store.setCharms({ anchors: [], section: "style" });
+    store.tryOn("droplet");
+    expect(store.getCharms().section).toBe("charms");
+    expect(store.getCharms().preview).toBeNull();
+    await open("bottle-2");
+    expect(store.getCharms().preview).toBeNull();
+    store.setCharms({ anchors });
+    expect(store.getCharms().preview?.charmId).toBe("droplet");
+    expect(shown()).toEqual([]);
+  });
+
+  it("only previews charms you have, and each request once", () => {
+    store.tryOn("teddy");
+    expect(store.getCharms().preview).toBeNull();
+    store.setCharms({ anchors });
+    expect(store.getCharms().preview).toBeNull();
+    store.tryOn("not-a-charm");
+    expect(store.getCharms().preview).toBeNull();
+    store.tryOn("berry");
+    expect(store.getCharms().preview?.charmId).toBe("berry");
+    store.cancelPreview();
+    store.setCharms({ anchors });
+    expect(store.getCharms().preview).toBeNull();
+  });
+});
+

@@ -5,7 +5,7 @@ import { charmById } from "../../charms/catalog";
 import type { Collection } from "../../lib/types";
 import { CheckIcon, LockIcon } from "../ui/Icons";
 import { ProgressBar } from "../ui/ProgressBar";
-import { CharmChip } from "./parts";
+import { CharmChip, tryOn } from "./parts";
 
 export function CollectionsView({ collections, owned }: { collections: Collection[]; owned: string[] }) {
   return (
@@ -65,11 +65,16 @@ function CollectionCard({ c, owned }: { c: Collection; owned: string[] }) {
 function Item({ id, have, closed }: { id: string; have: boolean; closed: boolean }) {
   const def = charmById(id);
   if (!def) return null;
-  const how = have ? def.description : closed ? "This season has ended." : (def.unlock?.requirement ?? "");
+  const how = have ? `${def.description} Click to try it on in the Bottle Studio.` : closed ? "This season has ended." : (def.unlock?.requirement ?? "");
+  const Tag = have ? "button" : "div";
   return (
-    <div className="flex flex-col items-center gap-1 text-center" title={how}>
+    <Tag
+      {...(have ? { type: "button" as const, onClick: () => tryOn(def.id), "aria-label": `Try ${def.name} on in the Bottle Studio` } : {})}
+      className={`flex flex-col items-center gap-1 rounded-[12px] text-center ${have ? "group focus-visible:outline-2 focus-visible:outline-[var(--aqua)]" : ""}`}
+      title={how}
+    >
       <div
-        className="relative grid aspect-square w-full place-items-center rounded-[12px]"
+        className="relative grid aspect-square w-full place-items-center rounded-[12px] transition-[filter] group-hover:brightness-125"
         style={{ background: have ? `radial-gradient(70% 70% at 50% 45%, color-mix(in srgb, ${def.accent} 28%, transparent), transparent 75%), var(--surface-3)` : "var(--surface-3)" }}
       >
         <img src={`/charms/${def.id}.png`} alt="" className="h-[86%] w-[86%] object-contain" style={have ? undefined : { filter: "grayscale(1) brightness(0.6)", opacity: 0.45 }} />
@@ -80,7 +85,13 @@ function Item({ id, have, closed }: { id: string; have: boolean; closed: boolean
         )}
       </div>
       <div className={`text-[11px] leading-[13px] font-semibold ${have ? "" : "text-fg-3"}`}>{def.name}</div>
-      {!have && <div className="text-fg-3 line-clamp-3 text-[10px] leading-[12px]">{how}</div>}
-    </div>
+      {have ? (
+        <div className="text-[10px] leading-[12px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" style={{ color: "var(--aqua)" }}>
+          Try it on
+        </div>
+      ) : (
+        <div className="text-fg-3 line-clamp-3 text-[10px] leading-[12px]">{how}</div>
+      )}
+    </Tag>
   );
 }

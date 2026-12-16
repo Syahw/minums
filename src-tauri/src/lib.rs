@@ -108,6 +108,7 @@ pub fn run() {
             commands::check_for_update,
             commands::install_update,
             commands::open_studio,
+            commands::take_studio_request,
             commands::scan_create,
             commands::scan_add_photo,
             commands::scan_remove_photo,

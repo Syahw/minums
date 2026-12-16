@@ -1223,4 +1223,111 @@ mod tests {
         let winter_set = board.collections.iter().find(|x| x.id == "winter-2026").unwrap();
         assert!(!winter_set.closed);
     }
+
+    /// The whole journey across features: drinks earn medals and finish
+    /// challenges, those grant charms, charms complete collections (which
+    /// grant more), earned charms and a full look are saved on a bottle, and
+    /// all of it survives a restart, a new day and the end of the season.
+    #[test]
+    fn the_whole_journey_survives_a_restart_and_the_season_ending() {
+        let path = std::env::temp_dir().join(format!("minums-journey-{}.db", std::process::id()));
+        let clean = || {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+            }
+        };
+        clean();
+        let day = |y, m, d, h| Local.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap();
+
+        // December: a goal every day.
+        let mut c = Core::load(Db::open(&path).unwrap(), day(2026, 12, 1, 8));
+        let mut earned = Vec::new();
+        let mut finished = Vec::new();
+        for d in 1..=31 {
+            let p = c.log_drink(2500, "water", day(2026, 12, d, 9)).unwrap();
+            earned.extend(p.charms);
+            finished.extend(p.challenges.into_iter().map(|x| x.id));
+        }
+        for id in ["droplet", "berry", "frog", "little_sun", "starry", "penguin", "cocoa", "rainbow", "teddy"]
+        {
+            assert!(earned.iter().any(|x| x == id), "{id} earned in December");
+        }
+        let mut unique = earned.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), earned.len(), "no charm granted twice");
+        assert!(
+            finished.iter().any(|x| x == "s_winter_goal") && finished.iter().any(|x| x == "s_winter_days")
+        );
+        let now = day(2026, 12, 31, 20);
+        let board = c.rewards_board(now).unwrap();
+        let done = |id: &str| board.collections.iter().find(|x| x.id == id).unwrap().completed_at.is_some();
+        assert!(done("sky") && done("critters") && done("winter-2026"), "every collection complete");
+        assert!(board.dailies_done >= 10);
+
+        // Wear what was earned, with a full look, on a bottle.
+        let b = c.create_bottle("Trail", &BottleSource::Sample("trail".into()), 750, None, now).unwrap();
+        let place = |id: &str| CharmPlacement {
+            key: id.into(),
+            charm_id: id.into(),
+            anchor_id: "neck_anchor".into(),
+            position: [0.1, 0.8, 0.2],
+            rotation: [0.0, 0.5, 0.0],
+            scale: 1.2,
+            swing: Some(0.4),
+        };
+        let look = Look {
+            parts: vec![
+                PartLook { part: "body".into(), color: Some("#55ddf2".into()), finish: Some("matte".into()) },
+                PartLook { part: "cap".into(), color: Some("#101c29".into()), finish: None },
+            ],
+            stickers: vec![StickerPlacement {
+                key: "s1".into(),
+                sticker_id: "star".into(),
+                angle: 1.0,
+                y: 0.4,
+                rotation: 0.2,
+                size: 1.1,
+            }],
+        };
+        let set = CharmSet {
+            placements: vec![place("penguin"), place("rainbow"), place("bow")],
+            points: vec![],
+            look,
+        };
+        let saved = c.save_design(b.id, None, Some("Winter"), set.clone(), now).unwrap().unwrap();
+        assert_eq!(saved.set, set, "earned charms, free accessories and the look all kept");
+        let charms_before = c.db.user_charms().unwrap();
+        let completions_before = c.db.completions().unwrap().len();
+        let achievements_before = c.db.achievements().unwrap();
+        drop(c);
+
+        // Restart: nothing lost, nothing granted again.
+        let mut c = Core::load(Db::open(&path).unwrap(), day(2026, 12, 31, 21));
+        assert_eq!(c.db.user_charms().unwrap(), charms_before);
+        assert_eq!(c.db.completions().unwrap().len(), completions_before);
+        assert_eq!(c.db.achievements().unwrap(), achievements_before);
+        let designs = c.designs(b.id).unwrap();
+        assert_eq!(designs.len(), 1);
+        assert_eq!((designs[0].name.as_str(), designs[0].active), ("Winter", true));
+        assert_eq!(designs[0].set, set);
+
+        // A new day: fresh dailies, none done yet.
+        let jan = c.rewards_board(day(2027, 1, 1, 8)).unwrap();
+        assert!(jan.daily.iter().all(|x| x.completed_at.is_none() && x.progress == 0));
+        assert_eq!(jan.seasons.len(), 1);
+
+        // After the season: its challenges stop, its collection closes, its charms stay yours.
+        let spring = day(2027, 3, 2, 9);
+        c.log_drink(500, "water", spring).unwrap();
+        let board = c.rewards_board(spring).unwrap();
+        assert!(board.seasons.is_empty());
+        let w = board.collections.iter().find(|x| x.id == "winter-2026").unwrap();
+        assert!(w.closed && w.completed_at.is_some());
+        assert_eq!(w.owned, ["penguin", "cocoa"]);
+        let resaved = c.save_design(b.id, Some(saved.id), None, set.clone(), spring).unwrap().unwrap();
+        assert_eq!(resaved.set, set, "seasonal charms still wearable after the season");
+        drop(c);
+        clean();
+    }
 }

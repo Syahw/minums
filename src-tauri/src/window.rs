@@ -15,10 +15,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, LogicalSize};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::{AppState, lock};
 
@@ -194,10 +195,10 @@ pub fn apply(win: &WebviewWindow, geo: &mut Geo) -> Option<Layout> {
     if geo.applied != Some(size) {
         // Only on first layout or a scale change. On macOS resizing keeps the
         // bottom-left origin, so the position is (re)applied afterwards.
-        let _ = win.set_size(PhysicalSize::new(size.0, size.1));
+        set_size(win, size, sf);
         geo.applied = Some(size);
     }
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    set_position(win, x, y, sf);
     let layout = Layout {
         width: WINDOW_SIZE.0,
         height: WINDOW_SIZE.1,
@@ -211,6 +212,35 @@ pub fn apply(win: &WebviewWindow, geo: &mut Geo) -> Option<Layout> {
         eprintln!("[minums] window at ({x},{y}) @ sf {sf} -> {layout:?}");
     }
     Some(layout)
+}
+
+/// Size the window for the target monitor (`sf` is that monitor's scale).
+///
+/// macOS converts physical values with the scale of the screen the window is
+/// on *now*, so with mixed-DPI displays (a Retina laptop beside a 1x monitor)
+/// a physical size meant for one screen came out halved or doubled. Points are
+/// the same on every screen there, so macOS gets logical values.
+#[cfg(target_os = "macos")]
+fn set_size(win: &WebviewWindow, _size: (u32, u32), _sf: f64) {
+    let _ = win.set_size(LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_size(win: &WebviewWindow, size: (u32, u32), _sf: f64) {
+    let _ = win.set_size(PhysicalSize::new(size.0, size.1));
+}
+
+/// Move the window to a physical desktop position on a monitor of scale `sf`.
+/// On macOS a monitor's physical origin is its point origin times its own
+/// scale, so dividing by that scale gives the global point position.
+#[cfg(target_os = "macos")]
+fn set_position(win: &WebviewWindow, x: i32, y: i32, sf: f64) {
+    let _ = win.set_position(LogicalPosition::new(f64::from(x) / sf, f64::from(y) / sf));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_position(win: &WebviewWindow, x: i32, y: i32, _sf: f64) {
+    let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
 /// Tell the UI where to draw the island. Call without holding the geo lock.
@@ -354,7 +384,19 @@ fn save_dragged_position(app: &AppHandle) {
             return; // our own layout, not a user drag (nor a move to a different-DPI display)
         }
         // The island moved with the window: its anchor kept the same offset.
-        let a = Anchor { x: f64::from(pos.x) + geo.offset.0, y: f64::from(pos.y) + geo.offset.1 };
+        let mut a = Anchor { x: f64::from(pos.x) + geo.offset.0, y: f64::from(pos.y) + geo.offset.1 };
+        // A bottom-half island sits at the bottom of its tall window, and macOS
+        // stops a window's top at the menu bar, so dragging it up stalls halfway
+        // down the screen. Pushing the window against the top means "put it at
+        // the top": dock it there.
+        if geo.grow_up
+            && let Some(m) = monitor_for(&win, Some(a))
+        {
+            let (top, msf) = (f64::from(m.work_area().position.y), m.scale_factor());
+            if f64::from(pos.y) <= top + 2.0 * msf {
+                a.y = top + TOP_MARGIN * msf;
+            }
+        }
         geo.anchor = Some(a);
         // Re-apply: decides the growth direction for where it was dropped, and
         // snaps a drop half-off-screen back inside the work area.

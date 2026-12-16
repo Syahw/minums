@@ -227,9 +227,9 @@ export const FAQ_ITEMS: FaqItem[] = [
       "No. Everything—your drink logs, streaks, bottle profiles, and custom designs—stays locally in a SQLite database on your computer. The only network request Minums makes is an optional, anonymous check to GitHub Releases for newer versions, which you can disable in Settings.",
   },
   {
-    question: "Why does macOS or Windows show a security warning on first launch?",
+    question: "Why does macOS say “Minums is damaged” or Windows show SmartScreen?",
     answer:
-      "Minums is an independent open-source project and its installers are not yet signed with a paid Apple Developer or Microsoft Authenticode certificate. On macOS, go to System Settings → Privacy & Security and click Open Anyway (or clear quarantine with xattr). On Windows, click More info → Run anyway in SmartScreen.",
+      "Minums is an independent open-source project and its builds aren't signed with a paid Apple Developer or Microsoft certificate yet. On Apple Silicon Macs, Gatekeeper labels downloaded unsigned apps as “damaged and can't be opened”—click Cancel, drag Minums to Applications, and run `xattr -dr com.apple.quarantine /Applications/Minums.app` once in Terminal. On Windows, click More info → Run anyway in SmartScreen.",
   },
   {
     question: "Does 3D bottle scanning work on Windows or Intel Macs?",

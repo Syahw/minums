@@ -182,14 +182,17 @@ export function DownloadSection({ release }: DownloadSectionProps) {
                 </h4>
                 <p className="mt-1 text-[13.5px] leading-relaxed text-fg-2">
                   Minums isn&apos;t signed with a paid Apple or Microsoft certificate yet, so your
-                  OS will show a warning once:
+                  OS will warn you once after downloading:
                 </p>
                 <ul className="mt-2.5 space-y-1.5 text-[13px] text-fg-2">
                   <li>
-                    <strong className="font-semibold text-fg">macOS:</strong> Open{" "}
-                    <span className="font-medium text-fg">System Settings → Privacy &amp; Security</span>{" "}
-                    and click <span className="font-medium text-fg">Open Anyway</span>, or clear
-                    quarantine in Terminal.
+                    <strong className="font-semibold text-fg">macOS:</strong> Apple Silicon Macs
+                    may say{" "}
+                    <span className="font-medium text-fg">
+                      “Minums is damaged and can&apos;t be opened.”
+                    </span>{" "}
+                    It isn&apos;t damaged—click <span className="font-medium text-fg">Cancel</span>,
+                    drag Minums into Applications, and run the Terminal command on the right once.
                   </li>
                   <li>
                     <strong className="font-semibold text-fg">Windows:</strong> If SmartScreen
@@ -201,7 +204,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
 
             <div className="flex flex-col gap-2 lg:w-[465px] lg:shrink-0">
               <span className="text-[11.5px] font-medium text-fg-3">
-                macOS Terminal alternative
+                macOS first-launch Terminal command (run once)
               </span>
               <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-bg-soft px-3.5 py-2.5">
                 <code className="overflow-x-auto whitespace-nowrap font-mono text-[11.5px] text-fg">

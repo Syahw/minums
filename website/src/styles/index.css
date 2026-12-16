@@ -1,0 +1,214 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --bg-soft: #f7f8fa;
+  --surface: #ffffff;
+  --surface-2: #f4f6f9;
+  --surface-3: #eaedf2;
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.14);
+  --text: #0c1117;
+  --text-2: #4b5565;
+  --text-3: #768294;
+  --aqua: #0aa5e0;
+  --aqua-soft: #55ddf2;
+  --blue: #2563eb;
+  --mint: #0d9488;
+  --warm: #ea7c1c;
+  --ink-btn: #11151c;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-soft: var(--bg-soft);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-2);
+  --color-fg-3: var(--text-3);
+  --color-aqua: var(--aqua);
+  --color-aqua-soft: var(--aqua-soft);
+  --color-blue: var(--blue);
+  --color-mint: var(--mint);
+  --color-warm: var(--warm);
+  --color-ink-btn: var(--ink-btn);
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable Display", system-ui, sans-serif;
+  --font-playful: "Fredoka", ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: rgba(85, 221, 242, 0.3);
+  color: #0c1117;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-playful {
+  font-family: var(--font-playful);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft pastel atmospheric hero backdrop (Option B — LEGODT Tumccu inspired) */
+.pastel-hero-bg {
+  background:
+    radial-gradient(50% 56% at 16% 20%, rgba(255, 229, 145, 0.72) 0%, rgba(255, 229, 145, 0) 68%),
+    radial-gradient(52% 58% at 78% 24%, rgba(255, 192, 214, 0.64) 0%, rgba(255, 192, 214, 0) 70%),
+    radial-gradient(54% 60% at 24% 86%, rgba(154, 236, 250, 0.72) 0%, rgba(154, 236, 250, 0) 72%),
+    radial-gradient(46% 52% at 86% 82%, rgba(212, 196, 255, 0.48) 0%, rgba(212, 196, 255, 0) 70%),
+    #fbfaf7;
+}
+
+/* Soft pastel stage for light-mode product frames */
+.pastel-stage-soft {
+  background:
+    radial-gradient(60% 60% at 15% 15%, rgba(182, 240, 252, 0.34) 0%, transparent 65%),
+    radial-gradient(55% 55% at 85% 85%, rgba(255, 214, 228, 0.32) 0%, transparent 65%),
+    #f6f8fb;
+}
+
+@layer components {
+  /* Crisp ink black pill CTA (matching LEGODT Tumccu & Apple Store) */
+  .btn-ink {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    font-weight: 600;
+    color: #ffffff;
+    background: #11151c;
+    box-shadow:
+      0 10px 24px -8px rgba(15, 23, 42, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .btn-ink:hover {
+    background: #1c222e;
+    box-shadow:
+      0 14px 28px -8px rgba(15, 23, 42, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+
+  .btn-ink:active {
+    transform: scale(0.98);
+  }
+
+  /* Minums signature aqua pill CTA */
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    font-weight: 600;
+    color: #ffffff;
+    background: linear-gradient(180deg, #1b9ee6 0%, #1d6ee8 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.32),
+      0 10px 24px -10px rgba(29, 110, 232, 0.52);
+    transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.06);
+  }
+
+  .btn-primary:active {
+    transform: scale(0.98);
+  }
+
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    font-weight: 500;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow:
+      inset 0 0 0 1px rgba(15, 23, 42, 0.1),
+      0 2px 8px -2px rgba(15, 23, 42, 0.06);
+    transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  }
+
+  .btn-secondary:hover {
+    background: #ffffff;
+    box-shadow:
+      inset 0 0 0 1px rgba(15, 23, 42, 0.16),
+      0 6px 14px -4px rgba(15, 23, 42, 0.1);
+  }
+
+  .btn-secondary:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Floating glass pills inside the Pastel Hero */
+.glass-pill {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 10px 30px -8px rgba(15, 23, 42, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.8),
+    inset 0 0 0 1.5px rgba(15, 23, 42, 0.05);
+}
+
+/* Light-mode elevated app window frame */
+.app-frame {
+  background: #ffffff;
+  box-shadow:
+    inset 0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 24px 60px -22px rgba(15, 23, 42, 0.16),
+    0 4px 14px -4px rgba(15, 23, 42, 0.06);
+}
+
+.surface-card {
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 2px 10px -4px rgba(15, 23, 42, 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

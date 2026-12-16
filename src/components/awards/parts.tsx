@@ -13,6 +13,7 @@ const UNIT: Record<Challenge["unit"], [string, string]> = {
   hours: ["hour", "hours"],
   days: ["day", "days"],
   challenges: ["challenge", "challenges"],
+  charms: ["charm", "charms"],
 };
 
 /** "1,200 / 2,000 ml", "3 / 5 days", or "Done" for a yes/no challenge. */

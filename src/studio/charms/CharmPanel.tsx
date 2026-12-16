@@ -7,6 +7,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { azimuthOf, hookOn, type Anchor } from "../../charms/anchors";
+import { lockedNote } from "../../charms/status";
 import { CATEGORIES, charmById, CHARMS, EARNABLE, RARITY_LABEL, type CharmDef, type Rarity } from "../../charms/catalog";
 import { MAX_EQUIPPED, MAX_POINTS, SCALE_RANGE, type Design, type Placement } from "../../charms/design";
 import type { CharmDesign } from "../../lib/types";
@@ -115,6 +116,8 @@ function CharmCard({ def }: { def: CharmDef }) {
   const selected = useCharms((s) => s.selectedKey === def.id);
   const replacing = useCharms((s) => s.replacing);
   const fresh = useCharms((s) => s.fresh.includes(def.id));
+  const charmStatus = useCharms((s) => s.status[def.id]);
+  const note = lockedNote(def, charmStatus);
   const thumb = useThumb(def);
   const status = !unlocked ? "Locked" : equipped ? "On bottle" : previewing ? "Previewing" : replacing ? "Swap in" : "Try it on";
   return (
@@ -132,8 +135,8 @@ function CharmCard({ def }: { def: CharmDef }) {
         cursor: unlocked ? "grab" : "not-allowed",
       }}
       aria-disabled={!unlocked}
-      aria-label={`${def.name}, ${def.unlock ? RARITY_LABEL[def.rarity] : "Free"}${fresh ? ", new" : ""}. ${unlocked ? status : `Locked: ${def.unlock?.requirement}`}`}
-      title={unlocked ? `${def.description} Click to try it on, or drag it onto the bottle.` : def.unlock?.requirement}
+      aria-label={`${def.name}, ${def.unlock ? RARITY_LABEL[def.rarity] : "Free"}${fresh ? ", new" : ""}. ${unlocked ? status : `Locked: ${note.full}`}`}
+      title={unlocked ? `${def.description} Click to try it on, or drag it onto the bottle.` : note.full}
       onPointerDown={(e) => startCardDrag(e, def.id, unlocked)}
       onKeyDown={(e) => {
         if (!unlocked || (e.key !== "Enter" && e.key !== " ")) return;
@@ -181,8 +184,16 @@ function CharmCard({ def }: { def: CharmDef }) {
       <div className="px-0.5">
         <div className="text-[12.5px] leading-[16px] font-semibold">{def.name}</div>
         <div className="text-fg-3 mt-0.5 line-clamp-2 text-[10.5px] leading-[13px]" style={equipped ? { color: "var(--aqua)" } : undefined}>
-          {unlocked ? status : def.unlock?.requirement}
+          {unlocked ? status : note.line}
         </div>
+        {!unlocked && note.progress && (
+          <div className="mt-1 flex items-center gap-1.5" aria-hidden>
+            <div className="h-[3px] flex-1 overflow-hidden rounded-full" style={{ background: "var(--surface-3)" }}>
+              <div className="h-full rounded-full" style={{ width: `${Math.round(note.progress.value * 100)}%`, background: "var(--aqua)" }} />
+            </div>
+            <span className="num text-fg-3 text-[9.5px]">{note.progress.label}</span>
+          </div>
+        )}
       </div>
     </button>
   );

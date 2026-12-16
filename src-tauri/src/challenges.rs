@@ -68,6 +68,8 @@ pub enum Unit {
     Hours,
     Days,
     Challenges,
+    /// Charms in a collection.
+    Charms,
 }
 
 #[derive(Debug, Clone, Copy)]

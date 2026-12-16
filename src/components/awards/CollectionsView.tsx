@@ -2,22 +2,23 @@
 // what completing each one earns.
 
 import { charmById } from "../../charms/catalog";
-import type { Collection } from "../../lib/types";
+import { lockedNote } from "../../charms/status";
+import type { CharmStatus, Collection } from "../../lib/types";
 import { CheckIcon, LockIcon } from "../ui/Icons";
 import { ProgressBar } from "../ui/ProgressBar";
 import { CharmChip, tryOn } from "./parts";
 
-export function CollectionsView({ collections, owned }: { collections: Collection[]; owned: string[] }) {
+export function CollectionsView({ collections, owned, status }: { collections: Collection[]; owned: string[]; status: CharmStatus[] }) {
   return (
     <div className="flex flex-col gap-3">
       {collections.map((c) => (
-        <CollectionCard key={c.id} c={c} owned={owned} />
+        <CollectionCard key={c.id} c={c} owned={owned} status={status} />
       ))}
     </div>
   );
 }
 
-function CollectionCard({ c, owned }: { c: Collection; owned: string[] }) {
+function CollectionCard({ c, owned, status }: { c: Collection; owned: string[]; status: CharmStatus[] }) {
   const done = c.completedAt != null;
   return (
     <section
@@ -55,17 +56,18 @@ function CollectionCard({ c, owned }: { c: Collection; owned: string[] }) {
       <ProgressBar value={c.owned.length / c.items.length} height={4} done={done} />
       <div className="grid grid-cols-4 gap-2">
         {c.items.map((id) => (
-          <Item key={id} id={id} have={c.owned.includes(id)} closed={c.closed} />
+          <Item key={id} id={id} have={c.owned.includes(id)} status={status.find((x) => x.id === id)} />
         ))}
       </div>
     </section>
   );
 }
 
-function Item({ id, have, closed }: { id: string; have: boolean; closed: boolean }) {
+function Item({ id, have, status }: { id: string; have: boolean; status?: CharmStatus }) {
   const def = charmById(id);
   if (!def) return null;
-  const how = have ? `${def.description} Click to try it on in the Bottle Studio.` : closed ? "This season has ended." : (def.unlock?.requirement ?? "");
+  const note = lockedNote(def, status);
+  const how = have ? `${def.description} Click to try it on in the Bottle Studio.` : note.full;
   const Tag = have ? "button" : "div";
   return (
     <Tag
@@ -90,7 +92,12 @@ function Item({ id, have, closed }: { id: string; have: boolean; closed: boolean
           Try it on
         </div>
       ) : (
-        <div className="text-fg-3 line-clamp-3 text-[10px] leading-[12px]">{how}</div>
+        <>
+          <div className="text-fg-3 line-clamp-2 text-[10px] leading-[12px]">{note.line}</div>
+          {note.progress && (
+            <div className="num text-fg-2 text-[10px] leading-[12px] font-semibold">{note.progress.label}</div>
+          )}
+        </>
       )}
     </Tag>
   );

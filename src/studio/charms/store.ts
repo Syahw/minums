@@ -21,7 +21,8 @@ import {
   type Design,
   type Placement,
 } from "../../charms/design";
-import type { CharmDesign, UserCharm } from "../../lib/types";
+import { lockedNote } from "../../charms/status";
+import type { CharmDesign, CharmStatus, UserCharm } from "../../lib/types";
 import { MAX_STICKERS, newSticker, withPart, type StickerPlacement } from "../../look/look";
 import { stickerById, type StickerCategory } from "../../look/stickers";
 import { notify } from "../state";
@@ -64,6 +65,8 @@ export interface CharmsState {
   /** Charm ids the user has earned, and those not seen yet ("New"). */
   unlocked: string[];
   fresh: string[];
+  /** Progress toward charms not earned yet, and whether their season is open (by id). */
+  status: Record<string, CharmStatus>;
   /** Charms just earned while the Studio is open: play the unlock reveal. */
   celebrate: { ids: string[]; n: number } | null;
   /** The current bottle's anchors (from the scene). */
@@ -96,6 +99,7 @@ let state: CharmsState = {
   category: "all",
   unlocked: [],
   fresh: [],
+  status: {},
   celebrate: null,
   anchors: [],
   pop: null,
@@ -177,10 +181,15 @@ function flushTryOn() {
   wanted = null;
   if (!isUnlocked(id)) {
     const def = charmById(id);
-    notify(`${def?.name ?? id} is locked. ${def?.unlock?.requirement ?? ""}`);
+    notify(def ? `${def.name} is locked. ${lockedNote(def, state.status[id]).full}` : `${id} is locked.`);
     return;
   }
   preview(id);
+}
+
+/** Progress toward the charms not earned yet (from the rewards board). */
+export function syncStatus(list: CharmStatus[]) {
+  setCharms({ status: Object.fromEntries(list.map((c) => [c.id, c])) });
 }
 
 /** Where "the user has seen these new charms" is reported (the backend, in the app). */
@@ -443,7 +452,7 @@ function canEquip(charmId: string): boolean {
   const def = charmById(charmId);
   if (!def) return false;
   if (!isUnlocked(charmId)) {
-    notify(`${def.name} is locked. ${def.unlock?.requirement ?? ""}`);
+    notify(`${def.name} is locked. ${lockedNote(def, state.status[charmId]).full}`);
     return false;
   }
   if (state.draft.placements.length >= MAX_EQUIPPED) {

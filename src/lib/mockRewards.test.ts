@@ -1,7 +1,7 @@
 // The preview's copy of the challenge rules must match the native config.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { COLLECTIONS, DAILY_POOL, MONTHLY, SEASONS, WEEKLY, board, dailiesFor, grantAll, progressChallenges, type RewardState } from "./mockRewards";
+import { COLLECTIONS, DAILY_POOL, MONTHLY, SEASONS, STREAK_MEDALS, WEEKLY, board, dailiesFor, grantAll, progressChallenges, type RewardState } from "./mockRewards";
 
 // Whitespace is dropped so the checks hold however rustfmt lays the code out.
 const rust = (file: string) => readFileSync(new URL(`../../src-tauri/src/${file}`, import.meta.url), "utf8").replace(/\s+/g, "");
@@ -47,5 +47,20 @@ describe("mock rewards", () => {
     const b = board(st, data);
     expect(b.weekly.find((c) => c.id === "w_goal5")).toMatchObject({ progress: 5, target: 5, reward: "frog", rewardOwned: true });
     expect(b.seasons[0].daysLeft).toBe(73);
+  });
+
+  it("words locked charms the same way: streak targets, progress and season state", () => {
+    const native = [...rust("hydration.rs").matchAll(/\("(\w+)",(\d+)\)/g)].map((m) => `${m[1]}:${m[2]}`);
+    expect(STREAK_MEDALS.map(([id, n]) => `${id}:${n}`)).toEqual(native);
+
+    const st: RewardState = { completions: [], collectionsDone: {}, charms: [], achievements: {} };
+    const at = (today: string) => board(st, { days: new Map(), sips: [], defaultGoal: 2000, today }, 2).charms;
+    const nov = at("2026-11-20");
+    expect(nov.find((c) => c.id === "berry")).toMatchObject({ progress: 2, target: 3, unit: "days", availability: "open" });
+    expect(nov.find((c) => c.id === "rainbow")).toMatchObject({ progress: 0, target: 4, unit: "charms" });
+    expect(nov.find((c) => c.id === "penguin")).toMatchObject({ availability: "upcoming", season: "Winter Sips", seasonStart: "2026-12-01" });
+    expect(nov.some((c) => c.id === "bow")).toBe(false);
+    expect(at("2027-01-10").find((c) => c.id === "penguin")?.availability).toBe("open");
+    expect(at("2027-03-01").find((c) => c.id === "cocoa")?.availability).toBe("ended");
   });
 });

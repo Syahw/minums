@@ -578,4 +578,32 @@ pub struct RewardsBoard {
     pub history: Vec<CompletionView>,
     /// Daily challenges finished in all.
     pub dailies_done: u32,
+    /// Where each charm you don't have yet stands.
+    pub charms: Vec<CharmStatus>,
+}
+
+/// Whether a locked charm can be earned now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Availability {
+    Open,
+    /// Its season hasn't started yet.
+    Upcoming,
+    /// Its season is over: it can't be earned any more.
+    Ended,
+}
+
+/// Progress toward a charm you don't have yet. `target` 1 means a yes/no goal.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharmStatus {
+    pub id: String,
+    pub progress: u32,
+    pub target: u32,
+    pub unit: crate::challenges::Unit,
+    pub availability: Availability,
+    /// The season it belongs to, and when that runs.
+    pub season: Option<String>,
+    pub season_start: Option<String>,
+    pub season_end: Option<String>,
 }

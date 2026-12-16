@@ -69,6 +69,10 @@ pub const ACHIEVEMENTS: [&str; 11] = [
     "ocean",
 ];
 
+/// The streak medals and the streak each needs (for showing progress toward them).
+pub const STREAK_MEDALS: [(&str, u32); 4] =
+    [("consistency", 3), ("water_warrior", 7), ("fortnight", 14), ("monthly", 30)];
+
 #[derive(Debug, Clone, Default)]
 pub struct AchievementInput {
     pub today_total_ml: u32,
@@ -240,5 +244,14 @@ mod tests {
         assert_eq!(suggested_amount(230, 30, 30), 250);
         assert_eq!(suggested_amount(0, 600, 30), 150);
         assert_eq!(suggested_amount(3000, 900, 15), 100);
+    }
+
+    #[test]
+    fn streak_medal_targets_match_the_rules() {
+        for (id, n) in STREAK_MEDALS {
+            let at = |current_streak| AchievementInput { current_streak, ..Default::default() };
+            assert!(qualifying_achievements(&at(n)).contains(&id), "{id} at {n}");
+            assert!(!qualifying_achievements(&at(n - 1)).contains(&id), "{id} below {n}");
+        }
     }
 }

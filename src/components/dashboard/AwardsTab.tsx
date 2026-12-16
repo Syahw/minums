@@ -39,7 +39,7 @@ export function AwardsTab() {
       ) : view === "challenges" ? (
         <ChallengesView board={board.data} owned={owned} />
       ) : view === "collections" ? (
-        <CollectionsView collections={board.data.collections} owned={owned} />
+        <CollectionsView collections={board.data.collections} owned={owned} status={board.data.charms} />
       ) : (
         <HistoryView history={board.data.history} />
       )}

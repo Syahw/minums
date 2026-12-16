@@ -573,7 +573,7 @@ export function createMockBackend(): Backend {
     resetIslandPosition: async () => {},
     getSummary: async (day) => summary(day),
     insightsOverview: async () => mockOverview(insightInput()),
-    rewardsBoard: async () => rewardsBoard(st, challengeData()),
+    rewardsBoard: async () => rewardsBoard(st, challengeData(), streak().current),
     insightsPeriod: async (period, anchor) => mockPeriod(insightInput(), period, anchor),
     insightsDay: async (day) => mockDay(insightInput(), day),
     quit: async () => {},

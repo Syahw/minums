@@ -9,7 +9,7 @@ import { loadSets, useScan } from "../scanner/session";
 import { initRecon } from "./recon";
 import { BottleList } from "./BottleList";
 import { CharmPanel } from "./charms/CharmPanel";
-import { isDirty, getCharms, setSeenSink, syncUnlocks, tryOn } from "./charms/store";
+import { isDirty, getCharms, setSeenSink, syncStatus, syncUnlocks, tryOn } from "./charms/store";
 import { SidePanel } from "./SidePanel";
 import { addImported, markCharmsSeen, notify, setStudio, syncBottles, useStudio } from "./state";
 import { ViewerStage } from "./ViewerStage";
@@ -34,6 +34,18 @@ export function StudioApp() {
   // Charms are earned with achievements.
   useEffect(() => {
     if (snap) syncUnlocks(snap.charms ?? []);
+  }, [snap]);
+  // How far along the locked ones are (changes with drinks, so with snapshots).
+  useEffect(() => {
+    if (!snap) return;
+    let stale = false;
+    getBackend()
+      .then((b) => b.rewardsBoard())
+      .then((board) => !stale && syncStatus(board.charms))
+      .catch((e) => console.error("[minums] couldn't load charm progress", e));
+    return () => {
+      stale = true;
+    };
   }, [snap]);
   useEffect(() => setSeenSink((ids) => void markCharmsSeen(ids)), []);
 

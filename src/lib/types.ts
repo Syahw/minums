@@ -246,7 +246,7 @@ export interface LoggedPayload {
 // ── challenges, seasons and collections (see `challenges.rs`, `charms.rs`) ──
 
 export type Cadence = "daily" | "weekly" | "monthly" | "season";
-export type ChallengeUnit = "ml" | "drinks" | "hours" | "days" | "challenges";
+export type ChallengeUnit = "ml" | "drinks" | "hours" | "days" | "challenges" | "charms";
 
 export interface Challenge {
   id: string;
@@ -305,6 +305,21 @@ export interface RewardsBoard {
   /** Most recent first. */
   history: CompletedChallenge[];
   dailiesDone: number;
+  /** Where each charm you don't have yet stands. */
+  charms: CharmStatus[];
+}
+
+/** Progress toward a charm you don't have yet. `target` 1 means a yes/no goal. */
+export interface CharmStatus {
+  id: string;
+  progress: number;
+  target: number;
+  unit: ChallengeUnit;
+  /** `ended`: its season is over, so it can't be earned any more. */
+  availability: "open" | "upcoming" | "ended";
+  season: string | null;
+  seasonStart: string | null;
+  seasonEnd: string | null;
 }
 
 export interface DailySummary {

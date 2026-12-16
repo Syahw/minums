@@ -4,7 +4,7 @@
 // checks the ids, titles, seasons and collections against the Rust config.
 
 import { CHARMS, EARNABLE } from "../charms/catalog";
-import type { Cadence, Challenge, ChallengeUnit, Collection, RewardsBoard, Season, UserCharm } from "./types";
+import type { Cadence, Challenge, ChallengeUnit, CharmStatus, Collection, RewardsBoard, Season, UserCharm } from "./types";
 
 type Metric =
   | { k: "dayGoal" }
@@ -259,7 +259,53 @@ export function grantAll(st: RewardState): string[] {
   return granted;
 }
 
-export function board(st: RewardState, data: Omit<Data, "dailiesDone">): RewardsBoard {
+/** The streak medals and the streak each needs (as `hydration::STREAK_MEDALS`). */
+export const STREAK_MEDALS: [string, number][] = [
+  ["consistency", 3],
+  ["water_warrior", 7],
+  ["fortnight", 14],
+  ["monthly", 30],
+];
+
+/** Progress toward each earnable charm not owned yet (as `Core::charm_statuses`). */
+function charmStatuses(full: Data, owned: string[], streak: number): CharmStatus[] {
+  return EARNABLE.filter((c) => !owned.includes(c.id)).flatMap((c): CharmStatus[] => {
+    const u = c.unlock;
+    let season: (typeof SEASONS)[number] | undefined;
+    let got: number, target: number, unit: ChallengeUnit;
+    if (u.kind === "achievement") {
+      const n = STREAK_MEDALS.find(([m]) => m === u.id)?.[1];
+      [got, target, unit] = n ? [streak, n, "days"] : [0, 1, "days"];
+    } else if (u.kind === "challenge") {
+      const def = challengeById(u.id);
+      if (!def) return [];
+      season = SEASONS.find((s) => s.challenges.some((x) => x.id === u.id));
+      const [from, to] = period(def, full.today);
+      [got, target, unit] = progress(def, from, to, full);
+    } else if (u.kind === "dailies") {
+      [got, target, unit] = [full.dailiesDone.length, u.count, "challenges"];
+    } else {
+      const col = COLLECTIONS.find((x) => x.id === u.id);
+      if (!col) return [];
+      [got, target, unit] = [col.items.filter((i) => owned.includes(i)).length, col.items.length, "charms"];
+    }
+    const availability = season && full.today > season.end ? "ended" : season && full.today < season.start ? "upcoming" : "open";
+    return [
+      {
+        id: c.id,
+        progress: Math.min(got, target),
+        target,
+        unit,
+        availability,
+        season: season?.name ?? null,
+        seasonStart: season?.start ?? null,
+        seasonEnd: season?.end ?? null,
+      },
+    ];
+  });
+}
+
+export function board(st: RewardState, data: Omit<Data, "dailiesDone">, streak = 0): RewardsBoard {
   const dailiesDone = st.completions.filter(isDaily).map((x) => x.period);
   const full: Data = { ...data, dailiesDone };
   const owned = st.charms.map((c) => c.charmId);
@@ -316,5 +362,6 @@ export function board(st: RewardState, data: Omit<Data, "dailiesDone">): Rewards
         return c ? [{ challenge: x.challenge, title: c.title, cadence: c.cadence, period: x.period, completedAt: x.at }] : [];
       }),
     dailiesDone: dailiesDone.length,
+    charms: charmStatuses(full, owned, streak),
   };
 }

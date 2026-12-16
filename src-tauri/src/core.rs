@@ -551,7 +551,64 @@ impl Core {
             collections,
             history,
             dailies_done: dailies.len() as u32,
+            charms: self.charm_statuses(today, now, &data, &owned),
         })
+    }
+
+    /// Progress toward each earnable charm not owned yet, and whether its season is open.
+    fn charm_statuses(
+        &self,
+        today: NaiveDate,
+        now: DateTime<Local>,
+        data: &challenges::Data,
+        owned: &[String],
+    ) -> Vec<CharmStatus> {
+        use challenges::Unit;
+        let streak = self.stats_and_streak(now).1.current;
+        charms::CHARMS
+            .iter()
+            .filter(|(id, _)| !owned.iter().any(|o| o == id))
+            .filter_map(|(id, unlock)| {
+                let mut season = None;
+                let (progress, target, unit) = match *unlock {
+                    charms::Unlock::Free => return None,
+                    charms::Unlock::Achievement(a) => {
+                        match hydration::STREAK_MEDALS.iter().find(|(m, _)| *m == a) {
+                            Some((_, n)) => (streak, *n, Unit::Days),
+                            None => (0, 1, Unit::Days),
+                        }
+                    }
+                    charms::Unlock::Challenge(c) => {
+                        let def = challenges::by_id(c)?;
+                        season = challenges::season_of(c);
+                        let (from, to, _) = challenges::period(def, today);
+                        challenges::progress(def, from, to, data)
+                    }
+                    charms::Unlock::Dailies(n) => (data.dailies_done.len() as u32, n, Unit::Challenges),
+                    charms::Unlock::Collection(c) => {
+                        let col = charms::COLLECTIONS.iter().find(|x| x.id == c)?;
+                        let have = col.items.iter().filter(|i| owned.iter().any(|o| o == *i)).count();
+                        (have as u32, col.items.len() as u32, Unit::Charms)
+                    }
+                };
+                let range = season.map(|s| s.range());
+                let availability = match range {
+                    Some((_, end)) if today > end => Availability::Ended,
+                    Some((start, _)) if today < start => Availability::Upcoming,
+                    _ => Availability::Open,
+                };
+                Some(CharmStatus {
+                    id: id.to_string(),
+                    progress: progress.min(target),
+                    target,
+                    unit,
+                    availability,
+                    season: season.map(|s| s.name.into()),
+                    season_start: range.map(|r| day_key(r.0)),
+                    season_end: range.map(|r| day_key(r.1)),
+                })
+            })
+            .collect()
     }
 
     pub fn mark_charms_seen(&mut self, ids: &[String]) -> DbResult<()> {
@@ -1329,5 +1386,36 @@ mod tests {
         assert_eq!(resaved.set, set, "seasonal charms still wearable after the season");
         drop(c);
         clean();
+    }
+
+    #[test]
+    fn locked_charms_show_progress_and_whether_their_season_is_open() {
+        let day = |y, m, d, h| Local.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap();
+        let status =
+            |c: &Core, now, id: &str| c.rewards_board(now).unwrap().charms.into_iter().find(|x| x.id == id);
+        // Before Winter Sips: its charms are coming, not open.
+        let mut c = core(day(2026, 11, 20, 8));
+        let p = status(&c, day(2026, 11, 20, 8), "penguin").unwrap();
+        assert_eq!(p.availability, Availability::Upcoming);
+        assert_eq!(p.season.as_deref(), Some("Winter Sips"));
+        assert_eq!(p.season_start.as_deref(), Some("2026-12-01"));
+        assert!(status(&c, day(2026, 11, 20, 8), "bow").is_none(), "free accessories aren't listed");
+
+        // Two goal days: the 3-day streak charm is 2 of 3, Sky Friends 0 of 4.
+        c.log_drink(2500, "water", day(2026, 11, 20, 9)).unwrap();
+        c.log_drink(2500, "water", day(2026, 11, 21, 9)).unwrap();
+        let now = day(2026, 11, 21, 12);
+        let berry = status(&c, now, "berry").unwrap();
+        assert_eq!((berry.progress, berry.target, berry.unit), (2, 3, challenges::Unit::Days));
+        let rainbow = status(&c, now, "rainbow").unwrap();
+        assert_eq!((rainbow.progress, rainbow.target, rainbow.unit), (0, 4, challenges::Unit::Charms));
+        assert!(status(&c, now, "droplet").is_none(), "owned charms aren't listed");
+        let sun = status(&c, now, "little_sun").unwrap();
+        assert_eq!((sun.target, sun.unit), (10, challenges::Unit::Challenges));
+        assert_eq!(sun.progress, c.rewards_board(now).unwrap().dailies_done);
+
+        // During the season it's open; after it, ended.
+        assert_eq!(status(&c, day(2027, 1, 10, 9), "penguin").unwrap().availability, Availability::Open);
+        assert_eq!(status(&c, day(2027, 3, 1, 9), "cocoa").unwrap().availability, Availability::Ended);
     }
 }

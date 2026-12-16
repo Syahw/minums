@@ -236,9 +236,75 @@ export interface LoggedPayload {
   goalMl: number;
   goalReached: boolean;
   unlocked: string[];
-  /** Charms this drink earned. */
+  /** Charms this drink earned (achievements, challenges, collections). */
   charms: string[];
+  /** Challenges this drink finished. */
+  challenges?: { id: string; title: string }[];
   streak: Streak;
+}
+
+// ── challenges, seasons and collections (see `challenges.rs`, `charms.rs`) ──
+
+export type Cadence = "daily" | "weekly" | "monthly" | "season";
+export type ChallengeUnit = "ml" | "drinks" | "hours" | "days" | "challenges";
+
+export interface Challenge {
+  id: string;
+  cadence: Cadence;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  unit: ChallengeUnit;
+  /** First and last day of its period (inclusive). */
+  start: string;
+  end: string;
+  completedAt: number | null;
+  /** The charm it earns the first time, and whether it's already yours. */
+  reward: string | null;
+  rewardOwned: boolean;
+}
+
+export interface Season {
+  id: string;
+  name: string;
+  blurb: string;
+  start: string;
+  end: string;
+  daysLeft: number;
+  challenges: Challenge[];
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  items: string[];
+  owned: string[];
+  reward: string | null;
+  season: string | null;
+  /** Seasonal and over (what you earned stays yours). */
+  closed: boolean;
+  completedAt: number | null;
+}
+
+export interface CompletedChallenge {
+  challenge: string;
+  title: string;
+  cadence: Cadence;
+  period: string;
+  completedAt: number;
+}
+
+export interface RewardsBoard {
+  today: string;
+  daily: Challenge[];
+  weekly: Challenge[];
+  monthly: Challenge[];
+  seasons: Season[];
+  collections: Collection[];
+  /** Most recent first. */
+  history: CompletedChallenge[];
+  dailiesDone: number;
 }
 
 export interface DailySummary {

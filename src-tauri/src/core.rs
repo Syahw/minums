@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Timelike};
 
-use crate::charms;
+use crate::challenges::{self, Cadence};
+use crate::charms::{self, Earned};
 use crate::db::{BottleSource, Db, DbResult};
 use crate::hydration::{self, AchievementInput, day_key, day_of};
 use crate::insights;
@@ -93,6 +94,8 @@ impl Core {
         core.last_seen_day = core.today_key(now);
         // Achievements earned before charms existed (or before an update added
         // a reward) still earn their charms. Nothing is granted for launching.
+        // Challenges finished while the app was closed count too.
+        let _ = core.progress_challenges(now);
         let _ = core.grant_earned_charms();
         let _ = core.db.record_goal(&core.last_seen_day, core.settings.daily_goal_ml, false);
         core.persist_sched();
@@ -327,6 +330,7 @@ impl Core {
                 unlocked.push(id.to_string());
             }
         }
+        let challenges = self.progress_challenges(now)?;
         let charms = self.grant_earned_charms()?;
 
         Ok(LoggedPayload {
@@ -336,22 +340,218 @@ impl Core {
             goal_reached: before < goal && total >= goal,
             unlocked,
             charms,
+            challenges,
             streak,
         })
     }
 
-    /// Grant the charm for every earned achievement that hasn't had it yet,
-    /// dated when the achievement was earned. Returns the newly granted charms.
+    /// Grant every charm whose unlock has been met and that hasn't been
+    /// granted yet (achievements, challenges, daily counts, collections),
+    /// dated when it was earned, and record collections as they complete.
+    /// Returns the newly granted charms. Idempotent.
     fn grant_earned_charms(&mut self) -> DbResult<Vec<String>> {
         let mut granted = Vec::new();
-        for (achievement, at) in self.db.achievements()? {
-            for charm in charms::rewards_for(&achievement) {
-                if self.db.grant_charm(charm, &achievement, at)? {
-                    granted.push(charm.to_string());
+        let achievements = self.db.achievements()?;
+        let completions = self.db.completions()?;
+        // A collection's reward can complete nothing further, but loop until settled anyway.
+        for _ in 0..4 {
+            let collections = self.db.collections_done()?;
+            let e =
+                Earned { achievements: &achievements, completions: &completions, collections: &collections };
+            let mut changed = false;
+            for g in charms::due(&e) {
+                if self.db.grant_charm(g.charm, &g.source, g.at)? {
+                    granted.push(g.charm.to_string());
+                    changed = true;
                 }
+            }
+            let owned: Vec<(String, i64)> =
+                self.db.user_charms()?.into_iter().map(|c| (c.charm_id, c.unlocked_at)).collect();
+            for (id, at) in charms::complete_collections(&owned) {
+                changed |= self.db.complete_collection(id, at)?;
+            }
+            if !changed {
+                break;
             }
         }
         Ok(granted)
+    }
+
+    // ── challenges ───────────────────────────────────────────────────────
+
+    /// Everything challenge progress is measured from, for the challenges running today.
+    fn challenge_data(
+        &self,
+        today: NaiveDate,
+    ) -> (HashMap<NaiveDate, challenges::Day>, Vec<challenges::Sip>) {
+        let from = challenges::running(today).iter().map(|(_, a, ..)| *a).min().unwrap_or(today);
+        let days = self
+            .db
+            .day_stats_between(&day_key(from), &day_key(today), self.settings.daily_goal_ml)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|s| {
+                Some((
+                    hydration::parse_day(&s.day)?,
+                    challenges::Day { ml: s.total_ml, drinks: s.drinks, goal: s.goal_ml },
+                ))
+            })
+            .collect();
+        let sips = self
+            .db
+            .drink_times_between(&day_key(today), &day_key(today))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(day, at, ml)| {
+                Some(challenges::Sip {
+                    day: hydration::parse_day(&day)?,
+                    hour: Local.timestamp_millis_opt(at).single()?.hour(),
+                    ml,
+                })
+            })
+            .collect();
+        (days, sips)
+    }
+
+    /// Days whose daily challenges were finished (one entry per challenge).
+    fn dailies_done(completions: &[charms::Completion]) -> Vec<NaiveDate> {
+        completions
+            .iter()
+            .filter(|c| challenges::by_id(&c.challenge).is_some_and(|d| d.cadence == Cadence::Daily))
+            .filter_map(|c| hydration::parse_day(&c.period))
+            .collect()
+    }
+
+    /// Record the challenges running today that are now finished. Dailies
+    /// first, since weekly and monthly ones count them. Returns the newly
+    /// finished challenge ids.
+    pub fn progress_challenges(&mut self, now: DateTime<Local>) -> DbResult<Vec<FinishedChallenge>> {
+        let today = day_of(now, self.settings.day_start_hour);
+        let (days, sips) = self.challenge_data(today);
+        let mut done = Vec::new();
+        let mut running = challenges::running(today);
+        running.sort_by_key(|(c, ..)| c.cadence != Cadence::Daily);
+        let mut completions = self.db.completions()?;
+        for (c, from, to, period) in running {
+            if completions.iter().any(|x| x.challenge == c.id && x.period == period) {
+                continue;
+            }
+            let dailies = Self::dailies_done(&completions);
+            let data = challenges::Data {
+                days: &days,
+                sips: &sips,
+                dailies_done: &dailies,
+                default_goal: self.settings.daily_goal_ml,
+                today,
+            };
+            let (got, target, _) = challenges::progress(c, from, to, &data);
+            if got >= target && self.db.complete_challenge(c.id, &period, ms(now))? {
+                completions.push(charms::Completion { challenge: c.id.into(), period, at: ms(now) });
+                done.push(FinishedChallenge { id: c.id.into(), title: c.title.into() });
+            }
+        }
+        Ok(done)
+    }
+
+    /// Challenges, seasons, collections and history for the Awards tab.
+    pub fn rewards_board(&self, now: DateTime<Local>) -> DbResult<RewardsBoard> {
+        let today = day_of(now, self.settings.day_start_hour);
+        let (days, sips) = self.challenge_data(today);
+        let completions = self.db.completions()?;
+        let dailies = Self::dailies_done(&completions);
+        let owned: Vec<String> = self.db.user_charms()?.into_iter().map(|c| c.charm_id).collect();
+        let data = challenges::Data {
+            days: &days,
+            sips: &sips,
+            dailies_done: &dailies,
+            default_goal: self.settings.daily_goal_ml,
+            today,
+        };
+        let view = |c: &challenges::ChallengeDef| {
+            let (from, to, period) = challenges::period(c, today);
+            let (progress, target, unit) = challenges::progress(c, from, to, &data);
+            let reward = charms::CHARMS
+                .iter()
+                .find(|(_, u)| *u == charms::Unlock::Challenge(c.id))
+                .map(|(id, _)| id.to_string());
+            ChallengeView {
+                id: c.id.into(),
+                cadence: c.cadence,
+                title: c.title.into(),
+                description: c.description.into(),
+                progress: progress.min(target),
+                target,
+                unit,
+                start: day_key(from),
+                end: day_key(to),
+                completed_at: completions
+                    .iter()
+                    .find(|x| x.challenge == c.id && x.period == period)
+                    .map(|x| x.at),
+                reward_owned: reward.as_ref().is_some_and(|r| owned.contains(r)),
+                reward,
+            }
+        };
+        let seasons = challenges::active_seasons(today)
+            .map(|s| {
+                let (a, b) = s.range();
+                SeasonView {
+                    id: s.id.into(),
+                    name: s.name.into(),
+                    blurb: s.blurb.into(),
+                    start: day_key(a),
+                    end: day_key(b),
+                    days_left: ((b - today).num_days() + 1).max(0) as u32,
+                    challenges: s.challenges.iter().map(view).collect(),
+                }
+            })
+            .collect();
+        let finished = self.db.collections_done()?;
+        let collections = charms::COLLECTIONS
+            .iter()
+            .map(|c| CollectionView {
+                id: c.id.into(),
+                name: c.name.into(),
+                items: c.items.iter().map(|s| s.to_string()).collect(),
+                owned: c
+                    .items
+                    .iter()
+                    .filter(|i| owned.iter().any(|o| o == *i))
+                    .map(|s| s.to_string())
+                    .collect(),
+                reward: c.reward.map(Into::into),
+                season: c.season.map(Into::into),
+                closed: c.season.is_some_and(|s| {
+                    challenges::SEASONS.iter().find(|x| x.id == s).is_some_and(|x| x.range().1 < today)
+                }),
+                completed_at: finished.iter().find(|(id, _)| id == c.id).map(|(_, at)| *at),
+            })
+            .collect();
+        let history = completions
+            .iter()
+            .rev()
+            .take(40)
+            .filter_map(|x| {
+                let c = challenges::by_id(&x.challenge)?;
+                Some(CompletionView {
+                    challenge: x.challenge.clone(),
+                    title: c.title.into(),
+                    cadence: c.cadence,
+                    period: x.period.clone(),
+                    completed_at: x.at,
+                })
+            })
+            .collect();
+        Ok(RewardsBoard {
+            today: day_key(today),
+            daily: challenges::dailies_for(today).into_iter().map(view).collect(),
+            weekly: challenges::WEEKLY.iter().map(view).collect(),
+            monthly: challenges::MONTHLY.iter().map(view).collect(),
+            seasons,
+            collections,
+            history,
+            dailies_done: dailies.len() as u32,
+        })
     }
 
     pub fn mark_charms_seen(&mut self, ids: &[String]) -> DbResult<()> {
@@ -923,9 +1123,19 @@ mod tests {
         for d in 2..=30 {
             earned.extend(c.log_drink(2500, "water", at(d, 12, 0)).unwrap().charms);
         }
-        assert_eq!(earned, ["berry", "cloudy", "moonlight", "teddy"], "3, 7, 14 and 30-day streaks");
+        // The streak charms, plus what a month of goals earns through challenges:
+        // a five-goal week (Frog), ten dailies (Little Sun), twenty goals in a
+        // month (Starry), and the finished Sky Friends collection (Rainbow).
+        assert_eq!(
+            earned,
+            ["berry", "frog", "cloudy", "little_sun", "moonlight", "starry", "rainbow", "teddy"]
+        );
         let snap = c.snapshot(at(30, 13, 0));
-        assert_eq!(snap.charms.len(), 5);
+        assert_eq!(snap.charms.len(), 9);
+        let source = |id: &str| snap.charms.iter().find(|x| x.charm_id == id).unwrap().achievement.clone();
+        assert_eq!(source("teddy"), "monthly");
+        assert_eq!(source("frog"), "challenge:w_goal5");
+        assert_eq!(source("rainbow"), "collection:sky");
         assert!(snap.charms.iter().all(|x| !x.seen));
         assert!(snap.achievements.iter().any(|a| a.id == "monthly" && a.unlocked_at.is_some()));
         c.mark_charms_seen(&["teddy".into()]).unwrap();
@@ -968,5 +1178,49 @@ mod tests {
 
     fn core_with(db: Db) -> Core {
         Core::load(db, at(10, 9, 0))
+    }
+
+    fn winter(d: u32, h: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn challenges_complete_once_per_period_and_show_on_the_board() {
+        let mut c = core(winter(14, 8));
+        let board = c.rewards_board(winter(14, 8)).unwrap();
+        assert_eq!(board.daily.len(), challenges::DAILY_COUNT);
+        assert!(board.daily.iter().all(|x| x.completed_at.is_none() && x.progress == 0));
+        assert_eq!(board.seasons.len(), 1, "Winter Sips runs in December");
+        assert_eq!(board.seasons[0].days_left, 77);
+
+        // Reach the goal: the weekly five-goal challenge moves, d_goal (if picked today) finishes.
+        let first = c.log_drink(2500, "water", winter(14, 9)).unwrap();
+        let picked_goal = challenges::dailies_for(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap())
+            .iter()
+            .any(|x| x.id == "d_goal");
+        assert_eq!(first.challenges.iter().any(|x| x.id == "d_goal"), picked_goal);
+        let again = c.log_drink(500, "water", winter(14, 10)).unwrap();
+        assert!(!again.challenges.iter().any(|x| x.id == "d_goal"), "never twice in one day");
+
+        for d in 15..=18 {
+            c.log_drink(2500, "water", winter(d, 9)).unwrap();
+        }
+        let board = c.rewards_board(winter(18, 20)).unwrap();
+        let w = board.weekly.iter().find(|x| x.id == "w_goal5").unwrap();
+        assert_eq!((w.progress, w.target), (5, 5));
+        assert!(w.completed_at.is_some());
+        assert_eq!(w.reward.as_deref(), Some("frog"));
+        assert!(w.reward_owned);
+        assert_eq!(c.db.completions().unwrap().iter().filter(|x| x.challenge == "w_goal5").count(), 1);
+        assert!(board.history.iter().any(|h| h.challenge == "w_goal5"));
+        // Deleting drinks never takes a finished challenge or its charm back.
+        for d in c.db.drinks_for_day("2026-12-18").unwrap() {
+            c.delete_drink(d.id).unwrap();
+        }
+        let board = c.rewards_board(winter(18, 21)).unwrap();
+        assert!(board.weekly.iter().find(|x| x.id == "w_goal5").unwrap().completed_at.is_some());
+        assert!(c.snapshot(winter(18, 21)).charms.iter().any(|x| x.charm_id == "frog"));
+        let winter_set = board.collections.iter().find(|x| x.id == "winter-2026").unwrap();
+        assert!(!winter_set.closed);
     }
 }

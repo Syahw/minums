@@ -1,6 +1,7 @@
 //! SQLite persistence. A single connection lives inside `Core` (behind a mutex),
 //! so there is no concurrent writer to worry about.
 
+use crate::charms::Completion;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -95,6 +96,19 @@ const MIGRATIONS: &[&str] = &[
     // v6: a design also restyles the bottle: part colours and finishes, and
     // stickers (JSON). Older designs read as '{}', meaning "as it comes".
     "ALTER TABLE bottle_designs ADD COLUMN look TEXT NOT NULL DEFAULT '{}';",
+    // v7: challenges finished (once per challenge and period, so a reward is
+    // never granted twice) and collections completed.
+    "CREATE TABLE challenge_completions (
+        challenge_id TEXT NOT NULL,
+        period       TEXT NOT NULL,
+        completed_at INTEGER NOT NULL,
+        PRIMARY KEY (challenge_id, period)
+    );
+    CREATE INDEX idx_challenge_completions_at ON challenge_completions(completed_at);
+    CREATE TABLE collection_completions (
+        collection_id TEXT PRIMARY KEY,
+        completed_at  INTEGER NOT NULL
+    );",
 ];
 
 const BOTTLE_COLS: &str = "id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, created_at, updated_at, profile";
@@ -746,6 +760,41 @@ impl Db {
             "INSERT OR IGNORE INTO achievements(id, unlocked_at) VALUES (?1, ?2)",
             params![id, at],
         )? > 0)
+    }
+
+    // ── challenges and collections ───────────────────────────────────────
+
+    /// Record a finished challenge. False if it was already finished for that period.
+    pub fn complete_challenge(&self, id: &str, period: &str, at: i64) -> DbResult<bool> {
+        Ok(self.conn.execute(
+            "INSERT OR IGNORE INTO challenge_completions(challenge_id, period, completed_at) VALUES (?1, ?2, ?3)",
+            params![id, period, at],
+        )? > 0)
+    }
+
+    /// Every finished challenge, oldest first.
+    pub fn completions(&self) -> DbResult<Vec<Completion>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT challenge_id, period, completed_at FROM challenge_completions ORDER BY completed_at, challenge_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok(Completion { challenge: r.get(0)?, period: r.get(1)?, at: r.get(2)? }))?;
+        rows.collect()
+    }
+
+    pub fn complete_collection(&self, id: &str, at: i64) -> DbResult<bool> {
+        Ok(self.conn.execute(
+            "INSERT OR IGNORE INTO collection_completions(collection_id, completed_at) VALUES (?1, ?2)",
+            params![id, at],
+        )? > 0)
+    }
+
+    pub fn collections_done(&self) -> DbResult<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT collection_id, completed_at FROM collection_completions ORDER BY completed_at",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
     }
 }
 

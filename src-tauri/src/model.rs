@@ -325,7 +325,7 @@ impl CharmSet {
 pub struct UserCharm {
     pub charm_id: String,
     pub unlocked_at: i64,
-    /// The achievement that earned it.
+    /// What earned it: an achievement id, or `challenge:…`, `dailies:…`, `collection:…`.
     pub achievement: String,
     /// False until the user has seen it in Bottle Studio ("New").
     pub seen: bool,
@@ -467,8 +467,10 @@ pub struct LoggedPayload {
     /// True only on the log that crossed the goal.
     pub goal_reached: bool,
     pub unlocked: Vec<String>,
-    /// Charms this drink earned (through `unlocked`).
+    /// Charms this drink earned (achievements, challenges, collections).
     pub charms: Vec<String>,
+    /// Challenges this drink finished.
+    pub challenges: Vec<FinishedChallenge>,
     pub streak: Streak,
 }
 
@@ -493,4 +495,87 @@ pub const fn platform() -> &'static str {
     } else {
         "linux"
     }
+}
+
+// ── challenges, collections and rewards (see `challenges.rs`, `charms.rs`) ──
+
+/// A challenge a drink just finished (for the island's celebration).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishedChallenge {
+    pub id: String,
+    pub title: String,
+}
+
+/// A challenge as the Awards tab shows it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChallengeView {
+    pub id: String,
+    pub cadence: crate::challenges::Cadence,
+    pub title: String,
+    pub description: String,
+    pub progress: u32,
+    pub target: u32,
+    pub unit: crate::challenges::Unit,
+    /// First and last day of its period (inclusive).
+    pub start: String,
+    pub end: String,
+    pub completed_at: Option<i64>,
+    /// The charm it earns the first time, and whether it's already yours.
+    pub reward: Option<String>,
+    pub reward_owned: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonView {
+    pub id: String,
+    pub name: String,
+    pub blurb: String,
+    pub start: String,
+    pub end: String,
+    /// Days left including today.
+    pub days_left: u32,
+    pub challenges: Vec<ChallengeView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionView {
+    pub id: String,
+    pub name: String,
+    pub items: Vec<String>,
+    pub owned: Vec<String>,
+    pub reward: Option<String>,
+    pub season: Option<String>,
+    /// Seasonal and its season is over (owned items stay yours).
+    pub closed: bool,
+    pub completed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionView {
+    pub challenge: String,
+    pub title: String,
+    pub cadence: crate::challenges::Cadence,
+    pub period: String,
+    pub completed_at: i64,
+}
+
+/// Everything the Awards tab shows besides medals.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewardsBoard {
+    pub today: String,
+    pub daily: Vec<ChallengeView>,
+    pub weekly: Vec<ChallengeView>,
+    pub monthly: Vec<ChallengeView>,
+    pub seasons: Vec<SeasonView>,
+    pub collections: Vec<CollectionView>,
+    /// Most recent first.
+    pub history: Vec<CompletionView>,
+    /// Daily challenges finished in all.
+    pub dailies_done: u32,
 }

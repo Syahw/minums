@@ -4,7 +4,8 @@
 // The Rust implementation remains the source of truth.
 
 import { activateDesign, deleteDesign, duplicateDesign, forgetBottle, listDesigns, renameDesign, saveDesign, wornSet } from "../charms/designBook";
-import { EARNABLE, FREE_CHARM_IDS } from "../charms/catalog";
+import { FREE_CHARM_IDS } from "../charms/catalog";
+import { board as rewardsBoard, grantAll, progressChallenges, type Completion } from "./mockRewards";
 import { ACHIEVEMENTS } from "./achievements";
 import { mockDay, mockOverview, mockPeriod } from "./mockInsights";
 import type { Backend, BackendEvents } from "./backend";
@@ -67,6 +68,8 @@ interface MockState {
   designs: CharmDesign[];
   nextDesignId: number;
   charms: UserCharm[];
+  completions: Completion[];
+  collectionsDone: Record<string, number>;
 }
 
 const MESSAGES = [
@@ -101,6 +104,8 @@ function load(): MockState {
       s.designs ??= [];
       s.nextDesignId ??= 1;
       s.charms ??= [];
+      s.completions ??= [];
+      s.collectionsDone ??= {};
       return s;
     }
   } catch {
@@ -122,6 +127,8 @@ function load(): MockState {
     designs: [],
     nextDesignId: 1,
     charms: [],
+    completions: [],
+    collectionsDone: {},
   };
 }
 
@@ -327,18 +334,22 @@ export function createMockBackend(): Backend {
     return bottle;
   };
 
-  // Charms follow their achievements, once each (as `core.rs` does), including
-  // achievements earned before charms existed. The rewards come from the catalog.
-  const grantEarnedCharms = (): string[] => {
-    const granted: string[] = [];
-    for (const c of EARNABLE) {
-      const at = st.achievements[c.unlock.achievement];
-      if (at == null || st.charms.some((x) => x.charmId === c.id)) continue;
-      st.charms.push({ charmId: c.id, unlockedAt: at, achievement: c.unlock.achievement, seen: false });
-      granted.push(c.id);
+  // Challenges and rewards follow the native rules (`mockRewards.ts` mirrors
+  // `challenges.rs` and `charms.rs`): each challenge once per period, each charm once.
+  const challengeData = () => {
+    const days = new Map<string, { ml: number; drinks: number; goal: number }>();
+    for (const d of st.drinks) {
+      const x = days.get(d.day) ?? { ml: 0, drinks: 0, goal: st.goals[d.day] ?? st.settings.dailyGoalMl };
+      x.ml += d.amountMl;
+      x.drinks += 1;
+      days.set(d.day, x);
     }
-    return granted;
+    const t = today();
+    const sips = st.drinks.filter((d) => d.day === t).map((d) => ({ day: d.day, hour: new Date(d.loggedAt).getHours(), ml: d.amountMl }));
+    return { days, sips, defaultGoal: st.settings.dailyGoalMl, today: t };
   };
+  const grantEarnedCharms = (): string[] => grantAll(st);
+  progressChallenges(st, challengeData(), Date.now());
   if (grantEarnedCharms().length) save();
 
   // Charm designs follow the native rules (see `charms/designBook.ts`).
@@ -484,6 +495,7 @@ export function createMockBackend(): Backend {
         .filter(([id, ok]) => ok && !st.achievements[id])
         .map(([id]) => id);
       unlocked.forEach((id) => (st.achievements[id] = now));
+      const challenges = progressChallenges(st, challengeData(), now);
       const charms = grantEarnedCharms();
       save();
       const payload: LoggedPayload = {
@@ -493,6 +505,7 @@ export function createMockBackend(): Backend {
         goalReached: before < goal && total >= goal,
         unlocked,
         charms,
+        challenges,
         streak: k,
       };
       handlers.logged(payload);
@@ -558,6 +571,7 @@ export function createMockBackend(): Backend {
     resetIslandPosition: async () => {},
     getSummary: async (day) => summary(day),
     insightsOverview: async () => mockOverview(insightInput()),
+    rewardsBoard: async () => rewardsBoard(st, challengeData()),
     insightsPeriod: async (period, anchor) => mockPeriod(insightInput(), period, anchor),
     insightsDay: async (day) => mockDay(insightInput(), day),
     quit: async () => {},
@@ -626,6 +640,9 @@ export function createMockBackend(): Backend {
           st.drinks.push({ id: st.nextId++, amountMl: [250, 300, 350, 400][Math.floor(rnd() * 4)], drinkType: "water", loggedAt: at, day, bottleId: null, bottleMl: 0 });
         }
       }
+      // As at the app's launch: this week's, month's and season's challenges catch up.
+      progressChallenges(st, challengeData(), Date.now());
+      grantEarnedCharms();
       save();
       emit();
     },

@@ -13,6 +13,14 @@ export type CharmModelSource =
   /** A GLB bundled with the app: hook at the origin, hanging along −Y, facing +Z, in centimetres. */
   | { kind: "glb"; path: string };
 
+/** How a charm is earned. Mirrors `charms.rs::CHARMS`; a test keeps them in step. */
+export type CharmUnlock = (
+  | { kind: "achievement"; id: string }
+  | { kind: "challenge"; id: string }
+  | { kind: "dailies"; count: number }
+  | { kind: "collection"; id: string }
+) & { requirement: string };
+
 export interface CharmDef {
   id: string;
   name: string;
@@ -20,8 +28,8 @@ export interface CharmDef {
   category: CharmCategory;
   rarity: Rarity;
   model: CharmModelSource;
-  /** The achievement that unlocks it (see `hydration.rs`); null for free accessories everyone has. */
-  unlock: { achievement: string; requirement: string } | null;
+  /** How it's earned; null for free accessories everyone has. */
+  unlock: CharmUnlock | null;
   /** Accent for cards and the unlock moment. */
   accent: string;
 }
@@ -52,7 +60,7 @@ export const CHARMS: CharmDef[] = [
     category: "originals",
     rarity: "common",
     model: { kind: "procedural", id: "droplet" },
-    unlock: { achievement: "hydration_hero", requirement: "Reach your daily goal for the first time." },
+    unlock: { kind: "achievement", id: "hydration_hero", requirement: "Reach your daily goal for the first time." },
     accent: "#55DDF2",
   },
   {
@@ -62,7 +70,7 @@ export const CHARMS: CharmDef[] = [
     category: "food",
     rarity: "common",
     model: { kind: "procedural", id: "berry" },
-    unlock: { achievement: "consistency", requirement: "Reach your goal 3 days in a row." },
+    unlock: { kind: "achievement", id: "consistency", requirement: "Reach your goal 3 days in a row." },
     accent: "#FF6F8E",
   },
   {
@@ -72,7 +80,7 @@ export const CHARMS: CharmDef[] = [
     category: "nature",
     rarity: "rare",
     model: { kind: "procedural", id: "cloudy" },
-    unlock: { achievement: "water_warrior", requirement: "Keep a 7-day streak." },
+    unlock: { kind: "achievement", id: "water_warrior", requirement: "Keep a 7-day streak." },
     accent: "#A9D4F5",
   },
   {
@@ -82,7 +90,7 @@ export const CHARMS: CharmDef[] = [
     category: "fantasy",
     rarity: "epic",
     model: { kind: "procedural", id: "moonlight" },
-    unlock: { achievement: "fortnight", requirement: "Keep a 14-day streak." },
+    unlock: { kind: "achievement", id: "fortnight", requirement: "Keep a 14-day streak." },
     accent: "#FFE08A",
   },
   {
@@ -92,8 +100,69 @@ export const CHARMS: CharmDef[] = [
     category: "animals",
     rarity: "legendary",
     model: { kind: "procedural", id: "teddy" },
-    unlock: { achievement: "monthly", requirement: "Keep a 30-day streak." },
+    unlock: { kind: "achievement", id: "monthly", requirement: "Keep a 30-day streak." },
     accent: "#D4A373",
+  },
+  // ── earned through challenges and collections ──
+  {
+    id: "little_sun",
+    name: "Little Sun",
+    description: "A beaming little sun for ten days of challenges.",
+    category: "nature",
+    rarity: "rare",
+    model: { kind: "procedural", id: "little_sun" },
+    unlock: { kind: "dailies", count: 10, requirement: "Finish 10 daily challenges." },
+    accent: "#FFC94D",
+  },
+  {
+    id: "frog",
+    name: "Frog",
+    description: "A happy green frog who loves a good splash.",
+    category: "animals",
+    rarity: "rare",
+    model: { kind: "procedural", id: "frog" },
+    unlock: { kind: "challenge", id: "w_goal5", requirement: "Finish the weekly challenge “Five-goal week”." },
+    accent: "#7BD36B",
+  },
+  {
+    id: "starry",
+    name: "Starry",
+    description: "A twinkling star for a month of goals.",
+    category: "fantasy",
+    rarity: "epic",
+    model: { kind: "procedural", id: "starry" },
+    unlock: { kind: "challenge", id: "m_goal20", requirement: "Finish the monthly challenge “Twenty goals”." },
+    accent: "#FFD84D",
+  },
+  {
+    id: "penguin",
+    name: "Penguin",
+    description: "A cosy penguin in a winter scarf.",
+    category: "seasonal",
+    rarity: "epic",
+    model: { kind: "procedural", id: "penguin" },
+    unlock: { kind: "challenge", id: "s_winter_goal", requirement: "Winter Sips: reach your goal on 15 days." },
+    accent: "#5B8DEF",
+  },
+  {
+    id: "cocoa",
+    name: "Cocoa",
+    description: "A warm mug of cocoa with a marshmallow on top.",
+    category: "seasonal",
+    rarity: "rare",
+    model: { kind: "procedural", id: "cocoa" },
+    unlock: { kind: "challenge", id: "s_winter_days", requirement: "Winter Sips: log drinks on 30 days." },
+    accent: "#B07A55",
+  },
+  {
+    id: "rainbow",
+    name: "Rainbow",
+    description: "The reward for gathering every Sky Friend.",
+    category: "fantasy",
+    rarity: "legendary",
+    model: { kind: "procedural", id: "rainbow" },
+    unlock: { kind: "collection", id: "sky", requirement: "Complete the Sky Friends collection." },
+    accent: "#FF8FA3",
   },
   // ── accessories: free for everyone ──
   {

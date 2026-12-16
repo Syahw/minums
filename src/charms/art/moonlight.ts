@@ -2,7 +2,7 @@ import { ExtrudeGeometry, Group, Mesh, Path, Shape, TorusGeometry } from "three"
 import { enamel, face, hardware, metal, type CharmArt } from "./kit";
 
 /** A puffy (heavily bevelled) extrusion, centred front to back. */
-function puffy(shape: Shape, depth: number, bevel: number) {
+export function puffy(shape: Shape, depth: number, bevel: number) {
   const g = new ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
@@ -16,7 +16,7 @@ function puffy(shape: Shape, depth: number, bevel: number) {
   return g;
 }
 
-function starShape(outer: number, inner: number) {
+export function starShape(outer: number, inner: number) {
   const s = new Shape();
   for (let i = 0; i < 10; i++) {
     const r = i % 2 ? inner : outer;

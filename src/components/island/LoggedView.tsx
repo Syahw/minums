@@ -9,9 +9,15 @@ import { Droplet } from "../ui/Droplet";
 import { CheckIcon, FlameIcon, UndoIcon } from "../ui/Icons";
 import { Medal } from "../ui/Medal";
 
-type Step = { kind: "logged" } | { kind: "goal" } | { kind: "achievement"; id: string } | { kind: "charm"; id: string } | { kind: "undone" };
+type Step =
+  | { kind: "logged" }
+  | { kind: "goal" }
+  | { kind: "achievement"; id: string }
+  | { kind: "challenge"; id: string; title: string }
+  | { kind: "charm"; id: string }
+  | { kind: "undone" };
 
-const DURATION: Record<Step["kind"], number> = { logged: 2400, goal: 2800, achievement: 2700, charm: 3600, undone: 900 };
+const DURATION: Record<Step["kind"], number> = { logged: 2400, goal: 2800, achievement: 2700, challenge: 2400, charm: 3600, undone: 900 };
 
 /** Confirmation after logging, followed by any celebrations it earned. */
 export function LoggedView() {
@@ -24,6 +30,8 @@ export function LoggedView() {
       { kind: "logged" },
       ...(logged.goalReached ? [{ kind: "goal" } as Step] : []),
       ...logged.unlocked.map((id) => ({ kind: "achievement", id }) as Step),
+      // Several challenges at once: show the first, they're all in Awards.
+      ...(logged.challenges ?? []).slice(0, 2).map((c) => ({ kind: "challenge", id: c.id, title: c.title }) as Step),
       ...(logged.charms ?? []).filter((id) => charmById(id)).map((id) => ({ kind: "charm", id }) as Step),
     ];
   }, [logged]);
@@ -53,7 +61,7 @@ export function LoggedView() {
     <div className="relative h-full">
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={step.kind === "achievement" || step.kind === "charm" ? `${step.kind}-${step.id}` : step.kind}
+          key={step.kind === "achievement" || step.kind === "charm" || step.kind === "challenge" ? `${step.kind}-${step.id}` : step.kind}
           className="absolute inset-0 flex items-center gap-3 px-[18px]"
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -63,6 +71,7 @@ export function LoggedView() {
           {step.kind === "logged" && <Poured onUndo={() => setUndone(true)} />}
           {step.kind === "goal" && <GoalReached />}
           {step.kind === "achievement" && <Unlocked id={step.id} />}
+          {step.kind === "challenge" && <ChallengeDone title={step.title} />}
           {step.kind === "charm" && <CharmUnlocked id={step.id} />}
           {step.kind === "undone" && (
             <div className="text-fg-2 flex w-full items-center justify-center gap-2 text-[13px]">
@@ -174,6 +183,27 @@ function Unlocked({ id }: { id: string }) {
         <div className="text-aqua text-[11px] font-semibold tracking-[0.06em] uppercase">Achievement unlocked</div>
         <div className="truncate text-[15px] font-semibold">{meta.title}</div>
         <div className="text-fg-2 truncate text-[11.5px]">{meta.description}</div>
+      </div>
+    </>
+  );
+}
+
+/** A challenge finished. */
+function ChallengeDone({ title }: { title: string }) {
+  return (
+    <>
+      <motion.span
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full"
+        style={{ background: "var(--aqua)", color: "var(--on-accent)" }}
+        initial={{ scale: 0.4, rotate: -30 }}
+        animate={{ scale: 1, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 380, damping: 14 }}
+      >
+        <CheckIcon size={20} strokeWidth={3} />
+      </motion.span>
+      <div className="min-w-0 flex-1">
+        <div className="text-aqua text-[11px] font-semibold tracking-[0.06em] uppercase">Challenge complete</div>
+        <div className="truncate text-[15px] font-semibold">{title}</div>
       </div>
     </>
   );

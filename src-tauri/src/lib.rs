@@ -27,6 +27,7 @@
 //! work to a short-lived thread or a channel.
 
 mod actions;
+mod challenges;
 mod charms;
 mod commands;
 mod core;
@@ -100,6 +101,7 @@ pub fn run() {
             commands::reset_island_position,
             commands::get_summary,
             commands::insights_overview,
+            commands::rewards_board,
             commands::insights_period,
             commands::insights_day,
             commands::quit_app,

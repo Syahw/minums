@@ -109,6 +109,12 @@ pub async fn insights_overview(app: AppHandle) -> Res<crate::insights::Overview>
     Ok(lock(&app.state::<AppState>().core).insights_overview(Local::now()))
 }
 
+/// Challenges, seasons, collections and challenge history (Awards tab).
+#[tauri::command]
+pub async fn rewards_board(app: AppHandle) -> Res<crate::model::RewardsBoard> {
+    lock(&app.state::<AppState>().core).rewards_board(Local::now()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn insights_period(
     app: AppHandle,

@@ -24,8 +24,10 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 | `hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
 | `scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
 | `insights.rs` | Hydration Insights, pure: period summaries (week, month, 3/6/12 months), day detail, hour-of-day distribution and rules-based observations ("Your Hydration Patterns"), only from enough data. Shared counting rules: averages per tracked day; rates over days since the first drink; today counts once logged (goal rate: once met) |
+| `challenges.rs` | Challenges, pure and config-driven: the daily pool (3 a day, picked deterministically from the date), weekly (Monday start), monthly and seasonal challenges; periods, progress from real day totals and sips (drinks before 04:00 never count as morning), the seasons calendar |
+| `charms.rs` | One rewards table for every charm (`CHARMS`: `Unlock::Free`, `Achievement`, `Challenge`, `Dailies(n)`, `Collection`), the collections (`COLLECTIONS`, optionally seasonal, with a reward), `due()` and `complete_collections()`: what is owed, dated when it was earned |
 | `messages.rs` | Context-aware copy with a no-repeat rotation |
-| `db.rs` | Schema migrations (`PRAGMA user_version`, now v5), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, key/value store |
+| `db.rs` | Schema migrations (`PRAGMA user_version`, now v7), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, challenge and collection completions, key/value store |
 | `core.rs` | Business operations plus the heartbeat (`Core::tick`); no Tauri |
 | `actions.rs` | Side effects shared by commands, the tray and the heartbeat: mutate `Core`, then emit events |
 | `commands.rs` | IPC surface (all `async`, so they run off the main thread) |
@@ -53,10 +55,14 @@ bottle_designs(id, bottle_id → bottles ON DELETE CASCADE, name, points /*JSON 
                                       -- at most one active design per bottle (partial unique index)
 bottle_equipped_charms(design_id → bottle_designs ON DELETE CASCADE, slot, charm_id, anchor_id,
                        pos_x/y/z, rot_x/y/z, scale, swing, sort)   -- PRIMARY KEY (design_id, slot)
-user_charms(charm_id PRIMARY KEY, unlocked_at, achievement, seen)   -- each charm granted once
+user_charms(charm_id PRIMARY KEY, unlocked_at, achievement /*source: achievement id, challenge:x,
+           dailies:n or collection:x*/, seen)                       -- each charm granted once
+challenge_completions(challenge_id, period /*day, week start, YYYY-MM or season id*/, completed_at)
+                                      -- PRIMARY KEY (challenge_id, period): once per period, never revoked (v7)
+collection_completions(collection_id PRIMARY KEY, completed_at)    -- v7
 ```
 
-The charm catalog (names, art, rarity, unlock rules) ships in code (`src/charms/catalog.ts`), not in the database. Placements are stored in the bottle's normalised space, so they survive a rebuilt model. Each bottle in the snapshot carries the design it wears (`charms`), so the dashboard and Studio redraw it on any change. Charms are earned through achievements (`charms.rs::CHARM_REWARDS`, checked against the catalog by `src/charms/rewards.test.ts`): granted once, when the achievement is earned, or at startup for achievements earned before charms existed. A design can only be saved with earned charms, plus the free accessories (`charms.rs::FREE_CHARMS`, catalog entries with `unlock: null`).
+The charm catalog (names, art, rarity, unlock rules) ships in code (`src/charms/catalog.ts`), not in the database. Placements are stored in the bottle's normalised space, so they survive a rebuilt model. Each bottle in the snapshot carries the design it wears (`charms`), so the dashboard and Studio redraw it on any change. Every charm's unlock rule lives in one table, `charms.rs::CHARMS` (checked against the catalog, the art and the island PNGs by `src/charms/rewards.test.ts`). `Core::progress_challenges` runs at startup and after every drink: it records each challenge finished in its current period (dailies first, so weekly and monthly "finish N dailies" see them). `Core::grant_earned_charms` then grants whatever `charms::due` says is owed (achievements, challenges, a count of dailies, completed collections) and loops until nothing new is owed, since a new charm can complete a collection. Grants and completions are kept forever, even if drinks are later deleted or a season ends. The browser mock mirrors the rules in `src/lib/mockRewards.ts`, kept in step by `mockRewards.test.ts`. A design can only be saved with earned charms, plus the free accessories (`Unlock::Free`, catalog entries with `unlock: null`).
 
 A design's **look** (`model.rs::Look`) restyles the bottle itself: per-part colour and finish (`body`, `cap`, …; only sample bottles have known parts) and up to 12 stickers. Stickers are stored in cylindrical bottle coordinates (angle round the axis, height 0–1, turn, size), so they find the surface again on any model. The native side sanitises a look the same way as `src/look/look.ts::tidyLook`; a missing or corrupt look reads as empty, so older designs load unchanged.
 
@@ -130,6 +136,7 @@ components/
   island/          Island (shell + frame sync), CompactView, ActionView,
                    LoggedView, SummaryView, geometry.ts
   dashboard/       Dashboard, TodayTab, ActiveBottle (bottle in use, 3D or flat), Timeline, AwardsTab, SettingsTab
+  awards/          Awards views: Challenges (season, today, week, month), Collections, History
   ui/              Droplet, WaterGlass, Medal, Burst, ProgressBar, Controls, Icons
   bottle/          BottleViewer (lazy, WebGL), BottleSilhouette (2D fallback)
 bottle3d/          3D engine, no React: profile math, samples, materials,
@@ -153,4 +160,5 @@ studio/            Bottle Studio window (second Vite entry, `studio.html`);
 
 - New persisted field? Add it to `Settings` with a `Default` (old settings still deserialise), mirror it in `types.ts`, and add it to `DEFAULT_SETTINGS` in the mock.
 - New achievement? Add a rule in `hydration.rs` (with a test), its id in `ACHIEVEMENTS` on both sides, and its metadata and glyph in `achievements.ts` and `Medal.tsx`.
+- New challenge, season or collection? Add it to `challenges.rs` or `charms.rs::COLLECTIONS` (and its reward to `CHARMS`), then the same entry in `src/lib/mockRewards.ts` and the catalog; the tests fail until both sides agree. Seasons are date ranges in local days, so no release is needed when one starts.
 - Scheduling change? Write the test in `scheduler.rs` first. It's pure, so tests are cheap.

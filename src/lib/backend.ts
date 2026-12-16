@@ -17,8 +17,7 @@ import type {
   Settings,
   Snapshot,
   UpdateEvent,
-  UpdateInfo,
-} from "./types";
+  UpdateInfo, RewardsBoard } from "./types";
 
 export interface BackendEvents {
   snapshot: (s: Snapshot) => void;
@@ -94,6 +93,8 @@ export interface Backend {
   markCharmsSeen(ids: string[]): Promise<void>;
   /** All-time numbers and "Your Hydration Patterns". */
   insightsOverview(): Promise<InsightOverview>;
+  /** Challenges, seasons, collections and challenge history. */
+  rewardsBoard(): Promise<RewardsBoard>;
   /** A week, month or longer stretch containing `anchor` (default today). */
   insightsPeriod(period: InsightPeriod, anchor?: string): Promise<PeriodReport>;
   /** One day in detail (default today). */
@@ -156,6 +157,7 @@ async function createTauriBackend(): Promise<Backend> {
     activateCharmDesign: (bottleId, id) => invoke("charm_design_activate", { bottleId, id }),
     markCharmsSeen: (ids) => invoke("charms_mark_seen", { ids }),
     insightsOverview: () => invoke("insights_overview"),
+    rewardsBoard: () => invoke("rewards_board"),
     insightsPeriod: (period, anchor) => invoke("insights_period", { period, anchor: anchor ?? null }),
     insightsDay: (day) => invoke("insights_day", { day: day ?? null }),
     startDragging: () => getCurrentWindow().startDragging(),

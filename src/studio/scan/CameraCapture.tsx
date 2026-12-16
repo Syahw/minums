@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertIcon, CameraIcon, ImagesIcon, XIcon } from "../../components/ui/Icons";
+import { BlankFeedWatch } from "../../scanner/feed";
 import { CameraError, listCameras, openCamera, stopStream, type CameraFailure, type CameraInfo } from "../../scanner/camera";
 import { guide, shouldAutoCapture, type Guidance } from "../../scanner/guidance";
 import { analyse, grabFrame, ImageError } from "../../scanner/image";
@@ -33,6 +34,10 @@ export function CameraCapture() {
   const [flash, setFlash] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [, setTipTick] = useState(0);
+  /** The camera runs but sends only black frames (an iPhone that isn't ready, a closed shutter). */
+  const [blank, setBlank] = useState(false);
+  /** The camera actually streaming (the default one is often an iPhone on macOS). */
+  const [active, setActive] = useState<{ id?: string; label: string } | null>(null);
   const busy = useRef(false);
   const lastShotAt = useRef(0);
 
@@ -41,10 +46,13 @@ export function CameraCapture() {
     let stream: MediaStream | null = null;
     let cancelled = false;
     setStatus({ state: "starting" });
+    setBlank(false);
     openCamera(deviceId)
       .then(async (s) => {
         if (cancelled) return stopStream(s);
         stream = s;
+        const track = s.getVideoTracks()[0];
+        setActive(track ? { id: track.getSettings().deviceId, label: track.label } : null);
         const v = video.current;
         if (!v) return;
         v.srcObject = s;
@@ -105,10 +113,18 @@ export function CameraCapture() {
     if (status.state !== "live") return;
     let prevFrame: PhotoMetrics | null = null;
     let prev: Guidance | null = null;
+    const watch = new BlankFeedWatch();
     const id = window.setInterval(() => {
       const v = video.current;
       if (!v || document.hidden || v.readyState < 2 || !v.videoWidth) return;
       const m = analyse(v, v.videoWidth, v.videoHeight);
+      if (watch.update(m, performance.now())) setBlank(watch.blank);
+      if (watch.blank) {
+        // No guidance or auto-capture while there's nothing to see.
+        prevFrame = prev = null;
+        setG(null);
+        return;
+      }
       const s = getScan();
       const lastInRing = [...s.photos].reverse().find((p) => p.ring === s.ring);
       prev = guide(m, prevFrame, lastInRing?.metrics ?? null, prev);
@@ -134,9 +150,11 @@ export function CameraCapture() {
 
   const good = g?.cue === "ready";
   const tipKey = deviceId ?? "default";
-  const lowRes = status.state === "live" && !!res && Math.max(res.w, res.h) < LOW_RES_EDGE && !tipDismissed.has(tipKey);
-  const current = devices.find((d) => d.id === deviceId);
+  const lowRes = !blank && status.state === "live" && !!res && Math.max(res.w, res.h) < LOW_RES_EDGE && !tipDismissed.has(tipKey);
+  const current =
+    devices.find((d) => d.id === (deviceId ?? active?.id)) ?? (active?.label ? devices.find((d) => d.label === active.label) : undefined);
   const phone = current && isPhone(current) ? undefined : devices.find(isPhone);
+  const builtIn = devices.find((d) => !isPhone(d));
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
       <video ref={video} className="absolute inset-0 h-full w-full object-contain" muted playsInline aria-label="Camera preview" />
@@ -185,6 +203,14 @@ export function CameraCapture() {
             Starting the camera…
           </div>
         </div>
+      )}
+
+      {blank && status.state === "live" && (
+        <BlankFeedHelp
+          camera={current}
+          other={current && isPhone(current) && builtIn ? () => setDeviceId(builtIn.id) : undefined}
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
       )}
 
       {lowRes && res && (
@@ -291,6 +317,58 @@ function LowResTip({
         <button className="icon-btn h-6! w-6! shrink-0 text-white/70" onClick={onDismiss} aria-label="Dismiss the camera tip" title="Keep using this camera">
           <XIcon size={12} />
         </button>
+      </div>
+    </motion.div>
+  );
+}
+
+/** Shown when the camera runs but every frame is black. */
+function BlankFeedHelp({ camera, other, onRetry }: { camera: CameraInfo | undefined; other: (() => void) | undefined; onRetry: () => void }) {
+  const phone = !!camera && isPhone(camera);
+  const pill = { background: "rgba(255,255,255,0.14)", color: "#fff" };
+  return (
+    <motion.div
+      className="absolute inset-0 grid place-items-center p-6"
+      style={{ background: "rgba(0,0,0,0.55)" }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      role="alert"
+    >
+      <div className="flex max-w-[420px] flex-col gap-3 rounded-[18px] p-5 text-white" style={{ background: "rgba(20,24,30,0.92)", backdropFilter: "blur(12px)" }}>
+        <div className="flex items-center gap-2.5">
+          <AlertIcon size={17} className="shrink-0" style={{ color: "var(--warm)" }} />
+          <div className="text-[14px] font-semibold">
+            {phone ? "Your iPhone is sending a black picture" : "The camera is sending a black picture"}
+          </div>
+        </div>
+        {phone ? (
+          <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[12.5px] leading-[18px] text-white/80">
+            <li>
+              <span className="font-semibold text-white">Lock the iPhone</span> (press the side button). It pauses while it's unlocked.
+            </li>
+            <li>Stand it upright and still, in a stand or against something. Not flat or face down.</li>
+            <li>Keep the back cameras uncovered and facing the bottle.</li>
+            <li>If it shows Pause on its screen, unlock it, tap Resume, then lock it again.</li>
+          </ol>
+        ) : (
+          <p className="text-[12.5px] leading-[18px] text-white/80">
+            Check that nothing covers the lens and that the camera's privacy shutter is open, or pick another camera.
+          </p>
+        )}
+        <p className="text-[12px] leading-[17px] text-white/60">This goes away by itself as soon as a picture comes through.</p>
+        <div className="flex flex-wrap gap-1.5">
+          <button className="chip h-7! text-[12px]!" style={pill} onClick={onRetry}>
+            Try again
+          </button>
+          {other && (
+            <button className="chip h-7! text-[12px]!" style={pill} onClick={other}>
+              <CameraIcon size={13} /> Use the Mac's camera
+            </button>
+          )}
+          <button className="chip h-7! text-[12px]!" style={pill} onClick={() => startCapture("import")}>
+            <ImagesIcon size={13} /> Import photos instead
+          </button>
+        </div>
       </div>
     </motion.div>
   );

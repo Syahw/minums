@@ -10,7 +10,7 @@ import { cavityOf, outlineOf, sampleById } from "../../bottle3d/samples";
 import { getBackend } from "../../lib/backend";
 import type { Bottle } from "../../lib/types";
 import { BottleSilhouette } from "../bottle/BottleSilhouette";
-import type { ViewerState } from "../bottle/BottleViewer";
+import type { CharmProps, ViewerState } from "../bottle/BottleViewer";
 import { WaterGlass } from "../ui/WaterGlass";
 
 const BottleViewer = lazy(() => import("../bottle/BottleViewer"));
@@ -26,6 +26,16 @@ function shapeOf(b: Bottle): { outline: Profile; cavity: Profile; tint: string }
   }
   if (b.profile && b.profile.outline.length > 1) return { outline: b.profile.outline, cavity: b.profile.cavity, tint: "var(--surface-3)" };
   return null;
+}
+
+/** The charms the bottle wears, as a stable object while they don't change. */
+function useCharms(b: Bottle): CharmProps | undefined {
+  const key = JSON.stringify(b.charms ?? null);
+  return useMemo(
+    () => (b.charms?.placements.length ? ({ placements: b.charms.placements, points: b.charms.points } as CharmProps) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key],
+  );
 }
 
 /** A model source that stays the same object while the bottle's model doesn't change. */
@@ -50,6 +60,7 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
   const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
   const shape = shapeOf(bottle);
   const source = useSource(bottle);
+  const charms = useCharms(bottle);
   const [state, setState] = useState<ViewerState>({ status: "loading" });
   // No WebGL, or the model failed: draw it flat instead.
   const failed = state.status === "error";
@@ -83,6 +94,7 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
           // ~150 px tall: a 512² texture is already more than it can show.
           maxTextureSize={512}
           onState={setState}
+          charms={charms}
           className="absolute inset-0"
           label={`${bottle.name}, ${Math.round(fill * 100)}% full. Drag to turn it.`}
         />

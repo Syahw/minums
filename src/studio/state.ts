@@ -13,7 +13,7 @@ import type { Profile } from "../bottle3d/profile";
 import { cavityOf, outlineOf, sampleById, SAMPLES } from "../bottle3d/samples";
 import type { ViewerState } from "../components/bottle/BottleViewer";
 import { getBackend } from "../lib/backend";
-import type { Bottle } from "../lib/types";
+import type { Bottle, CharmSet } from "../lib/types";
 import { loadSets } from "../scanner/session";
 import { getScanStorage, PREVIEW_PROVIDER, type ModelInfo, type ScanSummary } from "../scanner/storage";
 
@@ -46,11 +46,16 @@ export interface StudioBottle {
   importBytes?: ArrayBuffer;
   /** Identifies the model on screen; the viewer reloads only when it changes. */
   sourceKey?: string;
+  /** The charm design it's wearing (saved bottles: from the database; others: until you quit). */
+  charms?: CharmSet | null;
 }
 
 export interface StudioState {
-  /** The viewer, or the scanner (which replaces the viewer so only one of them holds the GPU). */
-  mode: "view" | "scan";
+  /**
+   * The viewer, the viewer with charm editing, or the scanner (which replaces
+   * the viewer so only one of them holds the GPU).
+   */
+  mode: "view" | "charms" | "scan";
   bottles: StudioBottle[];
   selectedId: string;
   seeThrough: boolean;
@@ -191,6 +196,7 @@ export function syncBottles(saved: Bottle[], activeId: number | null, sets: Scan
         scanId: b.scanId ?? undefined,
         model: m,
         sourceKey: key,
+        charms: b.charms ?? null,
       };
     });
     const others = s.bottles.filter((b) => b.dbId == null);
@@ -297,6 +303,7 @@ export async function keepSample(b: StudioBottle) {
   const made = await backendCall((be) => be.createBottle({ name: b.name, sampleId, capacityMl: b.capacityMl, currentMl: b.currentMl }));
   if (made) {
     selectWhenSaved = (x) => x.id === made.id;
+    await keepCharms(b, made.id);
     notify(`“${made.name}” is now one of your bottles.`);
   }
 }
@@ -310,13 +317,27 @@ export async function keepImport(b: StudioBottle) {
   selectWhenSaved = (x) => x.id === made.id;
   // The contents and capacity chosen in the preview carry over.
   await backendCall((be) => be.updateBottle(made.id, { capacityMl: b.capacityMl, currentMl: b.currentMl }));
+  await keepCharms(b, made.id);
   setStudio((s) => ({ bottles: s.bottles.filter((x) => x.id !== b.id) }));
   notify(`“${made.name}” is now one of your bottles.`);
+}
+
+/** Charms put on a bottle before it was kept go with it. */
+async function keepCharms(b: StudioBottle, dbId: number) {
+  if (b.charms?.placements.length || b.charms?.points.length) {
+    const set = b.charms;
+    await backendCall((be) => be.saveCharmDesign(dbId, null, set));
+  }
 }
 
 export async function renameBottle(b: StudioBottle, name: string) {
   if (b.dbId == null) return updateBottle(b.id, { name: name.trim().slice(0, 60) || b.name });
   await backendCall((be) => be.updateBottle(b.dbId as number, { name }));
+}
+
+/** Clear the "New" badge on charms the user has now seen. */
+export async function markCharmsSeen(ids: string[]) {
+  if (ids.length) await backendCall((be) => be.markCharmsSeen(ids));
 }
 
 export async function setActive(b: StudioBottle, on: boolean) {

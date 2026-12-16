@@ -1,4 +1,5 @@
 import type { Material, Object3D } from "three";
+import type { AnchorHints } from "../charms/anchors";
 import type { Quat } from "./orient";
 import type { Profile } from "./profile";
 
@@ -20,6 +21,10 @@ export interface BottleModel {
   /** Materials of the bottle shell that see-through mode makes translucent. */
   shell: Material[];
   stats: ModelStats;
+  /** Where charms can hang besides the profile-derived anchors (a carry loop). */
+  anchorHints?: AnchorHints;
+  /** Real height, when known, so charms are life-size. */
+  heightCm?: number;
   dispose(): void;
 }
 

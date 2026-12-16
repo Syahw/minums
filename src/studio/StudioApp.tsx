@@ -4,12 +4,14 @@ import { GlbError, inspectGlb } from "../bottle3d/glb";
 import { useTheme } from "../hooks/useTheme";
 import { getBackend } from "../lib/backend";
 import type { Snapshot } from "../lib/types";
-import { BottleIcon, ScanIcon, UploadIcon } from "../components/ui/Icons";
+import { BottleIcon, ScanIcon, SparkleIcon, UploadIcon } from "../components/ui/Icons";
 import { loadSets, useScan } from "../scanner/session";
 import { initRecon } from "./recon";
 import { BottleList } from "./BottleList";
+import { CharmPanel } from "./charms/CharmPanel";
+import { isDirty, getCharms, setSeenSink, syncUnlocks } from "./charms/store";
 import { SidePanel } from "./SidePanel";
-import { addImported, notify, setStudio, syncBottles, useStudio } from "./state";
+import { addImported, markCharmsSeen, notify, setStudio, syncBottles, useStudio } from "./state";
 import { ViewerStage } from "./ViewerStage";
 
 const ScanView = lazy(() => import("./scan/ScanView").then((m) => ({ default: m.ScanView })));
@@ -29,6 +31,11 @@ export function StudioApp() {
   useEffect(() => {
     if (snap) syncBottles(snap.bottles, snap.activeBottleId, sets);
   }, [snap, sets]);
+  // Charms are earned with achievements.
+  useEffect(() => {
+    if (snap) syncUnlocks(snap.charms ?? []);
+  }, [snap]);
+  useEffect(() => setSeenSink((ids) => void markCharmsSeen(ids)), []);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -80,9 +87,24 @@ export function StudioApp() {
             </div>
           </div>
           <div className="ml-auto flex items-center gap-1">
+            {mode === "charms" && (
+              <button
+                className="chip h-[30px]"
+                data-accent="true"
+                onClick={() => {
+                  if (isDirty(getCharms())) notify("Your unsaved charm changes are kept until you save or reset them.");
+                  setStudio({ mode: "view" });
+                }}
+              >
+                Done
+              </button>
+            )}
             {mode === "view" && (
               <>
                 <ImportButton />
+                <button className="ghost" onClick={() => setStudio({ mode: "charms" })} title="Hang charms on this bottle">
+                  <SparkleIcon size={14} /> Charms
+                </button>
                 <button className="chip ml-1 h-[30px]" data-accent="true" onClick={() => setStudio({ mode: "scan" })}>
                   <ScanIcon size={15} /> {scanPhotos > 0 ? `Resume scan · ${scanPhotos}` : "Scan a bottle"}
                 </button>
@@ -92,10 +114,10 @@ export function StudioApp() {
         </header>
         <div className="flex min-h-0 flex-1">
           <BottleList />
-          {mode === "view" ? (
+          {mode !== "scan" ? (
             <>
               <ViewerStage />
-              <SidePanel />
+              {mode === "charms" ? <CharmPanel /> : <SidePanel />}
             </>
           ) : (
             <Suspense fallback={<div className="flex-1" />}>

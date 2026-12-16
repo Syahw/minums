@@ -3,10 +3,14 @@
 // `window.minums` helpers to trigger reminders and summaries on demand.
 // The Rust implementation remains the source of truth.
 
+import { activateDesign, deleteDesign, duplicateDesign, forgetBottle, listDesigns, renameDesign, saveDesign, wornSet } from "../charms/designBook";
+import { CHARMS } from "../charms/catalog";
 import { ACHIEVEMENTS } from "./achievements";
 import type { Backend, BackendEvents } from "./backend";
 import type {
   Bottle,
+  CharmDesign,
+  UserCharm,
   DailySummary,
   DayStat,
   Drink,
@@ -59,6 +63,9 @@ interface MockState {
   bottles: Bottle[];
   activeBottleId: number | null;
   nextBottleId: number;
+  designs: CharmDesign[];
+  nextDesignId: number;
+  charms: UserCharm[];
 }
 
 const MESSAGES = [
@@ -90,6 +97,9 @@ function load(): MockState {
       s.bottles ??= [];
       s.activeBottleId ??= null;
       s.nextBottleId ??= 1;
+      s.designs ??= [];
+      s.nextDesignId ??= 1;
+      s.charms ??= [];
       return s;
     }
   } catch {
@@ -108,6 +118,9 @@ function load(): MockState {
     bottles: [],
     activeBottleId: null,
     nextBottleId: 1,
+    designs: [],
+    nextDesignId: 1,
+    charms: [],
   };
 }
 
@@ -223,7 +236,8 @@ export function createMockBackend(): Backend {
       },
       suggestedMl: remaining === 0 ? 150 : Math.min(400, Math.max(100, Math.round(remaining / 6 / 50) * 50)),
       widgetHidden: false,
-      bottles: st.bottles,
+      bottles: st.bottles.map((b) => ({ ...b, charms: wornSet(st, b.id) })),
+      charms: st.charms,
       activeBottleId: st.bottles.some((b) => b.id === st.activeBottleId) ? st.activeBottleId : null,
       platform: "web",
       version: "0.1.0-web",
@@ -300,8 +314,56 @@ export function createMockBackend(): Backend {
     return bottle;
   };
 
+  // Charms follow their achievements, once each (as `core.rs` does), including
+  // achievements earned before charms existed. The rewards come from the catalog.
+  const grantEarnedCharms = (): string[] => {
+    const granted: string[] = [];
+    for (const c of CHARMS) {
+      const at = st.achievements[c.unlock.achievement];
+      if (at == null || st.charms.some((x) => x.charmId === c.id)) continue;
+      st.charms.push({ charmId: c.id, unlockedAt: at, achievement: c.unlock.achievement, seen: false });
+      granted.push(c.id);
+    }
+    return granted;
+  };
+  if (grantEarnedCharms().length) save();
+
+  // Charm designs follow the native rules (see `charms/designBook.ts`).
+  const changed = <T,>(v: T): T => {
+    save();
+    emit();
+    return v;
+  };
+
   const api: Backend = {
     isNative: false,
+    async markCharmsSeen(ids) {
+      st.charms.forEach((c) => {
+        if (ids.includes(c.charmId)) c.seen = true;
+      });
+      changed(null);
+    },
+    async charmDesigns(bottleId) {
+      return listDesigns(st, bottleId);
+    },
+    async saveCharmDesign(bottleId, id, set, name) {
+      findBottle(bottleId);
+      const earned = new Set(st.charms.map((c) => c.charmId));
+      const mine = { ...set, placements: set.placements.filter((p) => earned.has(p.charmId)) };
+      return changed(saveDesign(st, bottleId, id, mine, name));
+    },
+    async renameCharmDesign(id, name) {
+      return changed(renameDesign(st, id, name));
+    },
+    async duplicateCharmDesign(id) {
+      return changed(duplicateDesign(st, id));
+    },
+    async deleteCharmDesign(id) {
+      changed(deleteDesign(st, id));
+    },
+    async activateCharmDesign(bottleId, id) {
+      changed(activateDesign(st, bottleId, id));
+    },
     async createBottle(nb) {
       const existing = nb.scanId ? st.bottles.find((b) => b.scanId === nb.scanId) : undefined;
       if (existing) return existing;
@@ -342,6 +404,7 @@ export function createMockBackend(): Backend {
     },
     async deleteBottle(id) {
       st.bottles = st.bottles.filter((b) => b.id !== id);
+      forgetBottle(st, id);
       st.drinks.forEach((d) => {
         if (d.bottleId === id) d.bottleId = null;
       });
@@ -401,12 +464,14 @@ export function createMockBackend(): Backend {
         water_warrior: k.current >= 7,
         overflow: total >= goal * 1.5,
         fortnight: k.current >= 14,
+        monthly: k.current >= 30,
         ocean: lifetime >= 100_000,
       };
       const unlocked = Object.entries(rules)
         .filter(([id, ok]) => ok && !st.achievements[id])
         .map(([id]) => id);
       unlocked.forEach((id) => (st.achievements[id] = now));
+      const charms = grantEarnedCharms();
       save();
       const payload: LoggedPayload = {
         drink,
@@ -414,6 +479,7 @@ export function createMockBackend(): Backend {
         goalMl: goal,
         goalReached: before < goal && total >= goal,
         unlocked,
+        charms,
         streak: k,
       };
       handlers.logged(payload);
@@ -473,7 +539,8 @@ export function createMockBackend(): Backend {
       save();
       emit();
     },
-    setIslandFrame: async () => false,
+    setIslandHit: async () => null,
+    onIsland: async () => () => {},
     hideIsland: async () => {},
     resetIslandPosition: async () => {},
     getSummary: async (day) => summary(day),

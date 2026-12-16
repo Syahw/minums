@@ -33,9 +33,12 @@ export function buildSample(b: SampleBottle): BottleModel {
     root.add(mesh);
   }
 
+  let handle: [number, number, number] | undefined;
   if (b.extras?.includes("loop-handle")) {
     // A carry loop standing on the cap.
     const capTop = b.heightCm * s;
+    // Charms clip on at the top of the loop.
+    handle = [0, capTop - 0.25 * s + 1.25 * s, 0];
     const geo = new TorusGeometry(1.25 * s, 0.32 * s, 14, 40, Math.PI);
     const loop = new Mesh(geo, mat("capPlastic"));
     loop.position.y = capTop - 0.25 * s;
@@ -54,6 +57,8 @@ export function buildSample(b: SampleBottle): BottleModel {
     radius: maxRadius(outline),
     opaque: b.opaque,
     shell,
+    anchorHints: handle ? { handle } : {},
+    heightCm: b.heightCm,
     stats: { triangles, meshes: root.children.length, textures: materials.has("wood") ? 1 : 0, textureBytes: materials.has("wood") ? 256 * 64 * 4 * 1.33 : 0 },
     dispose() {
       root.traverse((o) => {

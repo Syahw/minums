@@ -66,6 +66,54 @@ export interface Bottle {
   updatedAt: number;
   /** Shape measured from its 3D model ([radius, height] points), for 2D drawings. */
   profile: BottleProfile | null;
+  /** The charm design it's wearing, if any. */
+  charms?: CharmSet | null;
+}
+
+type Vec3 = [number, number, number];
+
+/** One charm on a bottle (normalised bottle space). */
+export interface CharmPlacement {
+  key: string;
+  charmId: string;
+  anchorId: string;
+  position: Vec3;
+  rotation: Vec3;
+  scale: number;
+  swing?: number;
+}
+
+/** A hook point the user placed on a bottle. */
+export interface HookPoint {
+  id: string;
+  label: string;
+  at: Vec3;
+}
+
+/** What a design puts on the bottle. */
+export interface CharmSet {
+  placements: CharmPlacement[];
+  points: HookPoint[];
+}
+
+/** A charm the user has earned. */
+export interface UserCharm {
+  charmId: string;
+  unlockedAt: number;
+  /** The achievement that earned it. */
+  achievement: string;
+  /** False until seen in Bottle Studio ("New"). */
+  seen: boolean;
+}
+
+/** A saved charm design. A bottle wears at most one (`active`). */
+export interface CharmDesign extends CharmSet {
+  id: number;
+  bottleId: number;
+  name: string;
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface BottleProfile {
@@ -137,6 +185,8 @@ export interface Snapshot {
   suggestedMl: number;
   widgetHidden: boolean;
   bottles: Bottle[];
+  /** Charms the user has earned. */
+  charms: UserCharm[];
   /** Drinks are taken from this bottle unless logged as "not from my bottle". */
   activeBottleId: number | null;
   platform: "macos" | "windows" | "linux" | "web";
@@ -156,6 +206,8 @@ export interface LoggedPayload {
   goalMl: number;
   goalReached: boolean;
   unlocked: string[];
+  /** Charms this drink earned. */
+  charms: string[];
   streak: Streak;
 }
 
@@ -168,4 +220,24 @@ export interface DailySummary {
   currentStreak: number;
   longestStreak: number;
   isToday: boolean;
+}
+
+/** Where the island sits inside its (fixed-size) native window, in logical px. */
+export interface IslandLayout {
+  width: number;
+  height: number;
+  /** Horizontal centre of the island. */
+  ax: number;
+  /** Top of the compact island's box. */
+  ay: number;
+  /** Low on the screen: the island grows upward from the compact box's bottom. */
+  growUp: boolean;
+}
+
+/** The island's visible rectangle within the window (logical px). */
+export interface IslandHit {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }

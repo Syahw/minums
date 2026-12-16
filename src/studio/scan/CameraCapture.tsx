@@ -1,17 +1,24 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertIcon, CameraIcon } from "../../components/ui/Icons";
+import { AlertIcon, CameraIcon, ImagesIcon, XIcon } from "../../components/ui/Icons";
 import { CameraError, listCameras, openCamera, stopStream, type CameraFailure, type CameraInfo } from "../../scanner/camera";
 import { guide, shouldAutoCapture, type Guidance } from "../../scanner/guidance";
 import { analyse, grabFrame, ImageError } from "../../scanner/image";
 import type { PhotoMetrics } from "../../scanner/quality";
-import { addPhoto, getScan } from "../../scanner/session";
+import { LOW_RES_EDGE } from "../../scanner/plan";
+import { addPhoto, getScan, startCapture } from "../../scanner/session";
 import { openCameraSettings } from "../../scanner/storage";
 import { notify } from "../state";
 
 const SAMPLE_MS = 200;
 /** Minimum gap between automatic photos. */
 const AUTO_GAP_MS = 900;
+
+/** Cameras whose low-resolution tip was dismissed (for this Studio session). */
+const tipDismissed = new Set<string>();
+
+/** A phone used as a webcam (Continuity Camera on macOS). */
+const isPhone = (d: CameraInfo) => /iphone|ipad|continuity/i.test(d.label);
 
 type Status = { state: "starting" } | { state: "live" } | { state: "error"; reason: CameraFailure; message: string };
 
@@ -25,6 +32,7 @@ export function CameraCapture() {
   const [g, setG] = useState<Guidance | null>(null);
   const [flash, setFlash] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [, setTipTick] = useState(0);
   const busy = useRef(false);
   const lastShotAt = useRef(0);
 
@@ -67,6 +75,15 @@ export function CameraCapture() {
       if (video.current) video.current.srcObject = null;
     };
   }, [deviceId, attempt]);
+
+  // A phone can show up after the camera opened (Continuity Camera connects on demand).
+  useEffect(() => {
+    const md = navigator.mediaDevices;
+    if (!md?.addEventListener) return;
+    const refresh = () => void listCameras().then(setDevices);
+    md.addEventListener("devicechange", refresh);
+    return () => md.removeEventListener("devicechange", refresh);
+  }, []);
 
   const capture = useCallback(async () => {
     const v = video.current;
@@ -116,6 +133,10 @@ export function CameraCapture() {
   if (status.state === "error") return <CameraProblem status={status} onRetry={() => setAttempt((n) => n + 1)} />;
 
   const good = g?.cue === "ready";
+  const tipKey = deviceId ?? "default";
+  const lowRes = status.state === "live" && !!res && Math.max(res.w, res.h) < LOW_RES_EDGE && !tipDismissed.has(tipKey);
+  const current = devices.find((d) => d.id === deviceId);
+  const phone = current && isPhone(current) ? undefined : devices.find(isPhone);
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
       <video ref={video} className="absolute inset-0 h-full w-full object-contain" muted playsInline aria-label="Camera preview" />
@@ -166,6 +187,18 @@ export function CameraCapture() {
         </div>
       )}
 
+      {lowRes && res && (
+        <LowResTip
+          res={res}
+          phone={phone}
+          onPhone={phone ? () => setDeviceId(phone.id) : undefined}
+          onDismiss={() => {
+            tipDismissed.add(tipKey);
+            setTipTick((n) => n + 1);
+          }}
+        />
+      )}
+
       <div className="absolute inset-x-0 bottom-0 flex items-center gap-3 px-4 pt-10 pb-4" style={{ background: "linear-gradient(transparent, rgba(0,0,0,0.55))" }}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {devices.length > 1 && (
@@ -204,6 +237,62 @@ export function CameraCapture() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Shown when the camera films below ~1080p (a MacBook's 720p FaceTime camera, say). */
+function LowResTip({
+  res,
+  phone,
+  onPhone,
+  onDismiss,
+}: {
+  res: { w: number; h: number };
+  phone: CameraInfo | undefined;
+  onPhone: (() => void) | undefined;
+  onDismiss: () => void;
+}) {
+  const pill = { background: "rgba(255,255,255,0.14)", color: "#fff" };
+  return (
+    <motion.div
+      className="absolute inset-x-0 bottom-[92px] flex justify-center px-4"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      role="note"
+      aria-label="Camera quality tip"
+    >
+      <div
+        className="flex max-w-[460px] gap-3 rounded-[16px] py-3 pr-2.5 pl-3.5 text-white"
+        style={{ background: "rgba(0,0,0,0.68)", backdropFilter: "blur(12px)" }}
+      >
+        <AlertIcon size={16} className="mt-0.5 shrink-0" style={{ color: "var(--warm)" }} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="text-[12.5px] leading-[17px]">
+            <span className="font-semibold">
+              This camera films at only {res.w}×{res.h}.
+            </span>{" "}
+            <span className="text-white/75">
+              {phone
+                ? "Your iPhone is available as a camera and will capture far more detail. Or take the photos with the iPhone's Camera app and import them."
+                : "For a sharper model, take the photos with your phone and import them. On macOS 13+ an iPhone with iOS 16+ placed nearby also appears here as a camera (Continuity Camera)."}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {onPhone && phone && (
+              <button className="chip h-7! text-[12px]! whitespace-nowrap" style={pill} onClick={onPhone} title={`Switch to ${phone.label}`}>
+                <CameraIcon size={13} /> Use iPhone
+              </button>
+            )}
+            <button className="chip h-7! text-[12px]! whitespace-nowrap" style={pill} onClick={() => startCapture("import")}>
+              <ImagesIcon size={13} /> Import photos instead
+            </button>
+          </div>
+        </div>
+        <button className="icon-btn h-6! w-6! shrink-0 text-white/70" onClick={onDismiss} aria-label="Dismiss the camera tip" title="Keep using this camera">
+          <XIcon size={12} />
+        </button>
+      </div>
+    </motion.div>
   );
 }
 

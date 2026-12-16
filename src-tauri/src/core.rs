@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, Duration, Local};
 
+use crate::charms;
 use crate::db::{BottleSource, Db, DbResult};
 use crate::hydration::{self, AchievementInput, day_key, day_of};
 use crate::messages::{Context, MessagePicker};
@@ -87,6 +88,9 @@ impl Core {
             last_status: None,
         };
         core.last_seen_day = core.today_key(now);
+        // Achievements earned before charms existed (or before an update added
+        // a reward) still earn their charms. Nothing is granted for launching.
+        let _ = core.grant_earned_charms();
         let _ = core.db.record_goal(&core.last_seen_day, core.settings.daily_goal_ml, false);
         core.persist_sched();
         core
@@ -158,6 +162,7 @@ impl Core {
             suggested_ml: self.suggested_ml(total, now),
             widget_hidden: self.widget_hidden_until.is_some_and(|u| u > ms(now)),
             bottles: self.db.bottles().unwrap_or_default(),
+            charms: self.db.user_charms().unwrap_or_default(),
             active_bottle_id: self.active_bottle(),
             platform: platform(),
             version: env!("CARGO_PKG_VERSION"),
@@ -228,6 +233,7 @@ impl Core {
                 unlocked.push(id.to_string());
             }
         }
+        let charms = self.grant_earned_charms()?;
 
         Ok(LoggedPayload {
             drink,
@@ -235,8 +241,27 @@ impl Core {
             goal_ml: goal,
             goal_reached: before < goal && total >= goal,
             unlocked,
+            charms,
             streak,
         })
+    }
+
+    /// Grant the charm for every earned achievement that hasn't had it yet,
+    /// dated when the achievement was earned. Returns the newly granted charms.
+    fn grant_earned_charms(&mut self) -> DbResult<Vec<String>> {
+        let mut granted = Vec::new();
+        for (achievement, at) in self.db.achievements()? {
+            for charm in charms::rewards_for(&achievement) {
+                if self.db.grant_charm(charm, &achievement, at)? {
+                    granted.push(charm.to_string());
+                }
+            }
+        }
+        Ok(granted)
+    }
+
+    pub fn mark_charms_seen(&mut self, ids: &[String]) -> DbResult<()> {
+        self.db.mark_charms_seen(ids)
     }
 
     /// Removes today's most recent drink.
@@ -328,6 +353,89 @@ impl Core {
             self.set_active_bottle(None)?;
         }
         Ok(b)
+    }
+
+    // ── charm designs ────────────────────────────────────────────────────
+
+    pub fn designs(&self, bottle_id: i64) -> DbResult<Vec<CharmDesign>> {
+        self.db.designs(bottle_id)
+    }
+
+    /// Save charms: into design `id`, or a new design (worn by the bottle) when `id` is None.
+    pub fn save_design(
+        &mut self,
+        bottle_id: i64,
+        id: Option<i64>,
+        name: Option<&str>,
+        set: CharmSet,
+        now: DateTime<Local>,
+    ) -> DbResult<Option<CharmDesign>> {
+        let mut set = set.sanitized();
+        // Only charms you've earned can go on a bottle.
+        let earned: Vec<String> = self.db.user_charms()?.into_iter().map(|c| c.charm_id).collect();
+        set.placements.retain(|p| earned.contains(&p.charm_id));
+        match id {
+            Some(id) => {
+                if self.db.design(id)?.is_none_or(|d| d.bottle_id != bottle_id) {
+                    return Ok(None);
+                }
+                if let Some(n) = name {
+                    self.db.rename_design(id, &self.design_name(bottle_id, n, Some(id))?, ms(now))?;
+                }
+                self.db.update_design(id, &set, ms(now))
+            }
+            None => {
+                let name = self.design_name(bottle_id, name.unwrap_or(""), None)?;
+                self.db.create_design(bottle_id, &name, &set, true, ms(now))
+            }
+        }
+    }
+
+    pub fn rename_design(
+        &mut self,
+        id: i64,
+        name: &str,
+        now: DateTime<Local>,
+    ) -> DbResult<Option<CharmDesign>> {
+        let Some(d) = self.db.design(id)? else { return Ok(None) };
+        let name = self.design_name(d.bottle_id, name, Some(id))?;
+        self.db.rename_design(id, &name, ms(now))
+    }
+
+    /// A copy of a design (not worn), named "… copy".
+    pub fn duplicate_design(&mut self, id: i64, now: DateTime<Local>) -> DbResult<Option<CharmDesign>> {
+        let Some(d) = self.db.design(id)? else { return Ok(None) };
+        let base: String = d.name.chars().take(34).collect();
+        let name = self.design_name(d.bottle_id, &format!("{base} copy"), None)?;
+        self.db.create_design(d.bottle_id, &name, &d.set, false, ms(now))
+    }
+
+    pub fn delete_design(&mut self, id: i64) -> DbResult<Option<CharmDesign>> {
+        self.db.delete_design(id)
+    }
+
+    pub fn activate_design(&mut self, bottle_id: i64, id: Option<i64>) -> DbResult<bool> {
+        self.db.activate_design(bottle_id, id)
+    }
+
+    /// A tidy name, "Design N" when blank, made unique among the bottle's other designs.
+    fn design_name(&self, bottle_id: i64, wanted: &str, own: Option<i64>) -> DbResult<String> {
+        let taken: Vec<String> =
+            self.db.designs(bottle_id)?.into_iter().filter(|d| Some(d.id) != own).map(|d| d.name).collect();
+        let wanted: String =
+            wanted.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+        if !wanted.is_empty() && !taken.contains(&wanted) {
+            return Ok(wanted);
+        }
+        let stem = if wanted.is_empty() { "Design".to_string() } else { wanted };
+        let mut n = if stem == "Design" { taken.len() + 1 } else { 2 };
+        loop {
+            let name = format!("{stem} {n}");
+            if !taken.contains(&name) {
+                return Ok(name);
+            }
+            n += 1;
+        }
     }
 
     /// Returns the previous settings.
@@ -639,5 +747,92 @@ mod tests {
         assert_eq!(s.day, "2026-03-09");
         assert!(!s.is_today);
         assert!(c.tick(at(10, 8, 31), Some(0)).summary.is_none());
+    }
+
+    #[test]
+    fn charm_design_names_and_ownership() {
+        let now = at(10, 9, 0);
+        let mut c = core(now);
+        let b = c.create_bottle("Trail", &BottleSource::Sample("trail".into()), 750, None, now).unwrap();
+        let other =
+            c.create_bottle("Summit", &BottleSource::Sample("summit".into()), 750, None, now).unwrap();
+        let d1 = c.save_design(b.id, None, None, CharmSet::default(), now).unwrap().unwrap();
+        let d2 =
+            c.save_design(b.id, None, Some("  Weekend   fun "), CharmSet::default(), now).unwrap().unwrap();
+        assert_eq!((d1.name.as_str(), d2.name.as_str()), ("Design 1", "Weekend fun"));
+        let copy = c.duplicate_design(d2.id, now).unwrap().unwrap();
+        assert_eq!(copy.name, "Weekend fun copy");
+        assert!(!copy.active, "a copy isn't worn");
+        assert_eq!(c.duplicate_design(d2.id, now).unwrap().unwrap().name, "Weekend fun copy 2");
+        assert_eq!(c.rename_design(d1.id, "Weekend fun", now).unwrap().unwrap().name, "Weekend fun 2");
+        assert_eq!(
+            c.rename_design(d1.id, "Weekend fun 2", now).unwrap().unwrap().name,
+            "Weekend fun 2",
+            "its own name isn't taken"
+        );
+        // Saving into another bottle's design is refused.
+        assert!(c.save_design(other.id, Some(d1.id), None, CharmSet::default(), now).unwrap().is_none());
+    }
+
+    #[test]
+    fn charms_are_earned_with_their_achievements_once() {
+        let mut c = core(at(1, 8, 0));
+        assert!(c.snapshot(at(1, 8, 0)).charms.is_empty(), "nothing for launching");
+        let first = c.log_drink(500, "water", at(1, 9, 0)).unwrap();
+        assert!(first.charms.is_empty(), "first sip earns no charm");
+        let goal = c.log_drink(2000, "water", at(1, 10, 0)).unwrap();
+        assert_eq!(goal.charms, ["droplet"], "first daily goal → Droplet");
+        let again = c.log_drink(500, "water", at(1, 11, 0)).unwrap();
+        assert!(again.charms.is_empty(), "granted only once");
+
+        let mut earned = Vec::new();
+        for d in 2..=30 {
+            earned.extend(c.log_drink(2500, "water", at(d, 12, 0)).unwrap().charms);
+        }
+        assert_eq!(earned, ["berry", "cloudy", "moonlight", "teddy"], "3, 7, 14 and 30-day streaks");
+        let snap = c.snapshot(at(30, 13, 0));
+        assert_eq!(snap.charms.len(), 5);
+        assert!(snap.charms.iter().all(|x| !x.seen));
+        assert!(snap.achievements.iter().any(|a| a.id == "monthly" && a.unlocked_at.is_some()));
+        c.mark_charms_seen(&["teddy".into()]).unwrap();
+        assert!(c.snapshot(at(30, 13, 0)).charms.iter().find(|x| x.charm_id == "teddy").unwrap().seen);
+    }
+
+    #[test]
+    fn achievements_earned_before_charms_existed_still_earn_them() {
+        let db = Db::in_memory().unwrap();
+        db.unlock("first_sip", 1).unwrap();
+        db.unlock("consistency", 7).unwrap();
+        db.unlock("fortnight", 9).unwrap();
+        let c = core_with(db);
+        let got: Vec<_> =
+            c.snapshot(at(10, 9, 0)).charms.into_iter().map(|x| (x.charm_id, x.unlocked_at)).collect();
+        assert_eq!(got, [("berry".to_string(), 7), ("moonlight".to_string(), 9)], "dated when earned");
+    }
+
+    #[test]
+    fn locked_charms_cant_be_saved_on_a_bottle() {
+        let now = at(10, 9, 0);
+        let db = Db::in_memory().unwrap();
+        db.unlock("consistency", 1).unwrap();
+        let mut c = core_with(db);
+        let b = c.create_bottle("B", &BottleSource::Sample("trail".into()), 750, None, now).unwrap();
+        let p = |id: &str| CharmPlacement {
+            key: id.into(),
+            charm_id: id.into(),
+            anchor_id: "neck_anchor".into(),
+            position: [0.0, 0.8, 0.1],
+            rotation: [0.0; 3],
+            scale: 1.0,
+            swing: None,
+        };
+        let set = CharmSet { placements: vec![p("berry"), p("teddy")], points: vec![] };
+        let d = c.save_design(b.id, None, None, set, now).unwrap().unwrap();
+        let ids: Vec<_> = d.set.placements.iter().map(|x| x.charm_id.as_str()).collect();
+        assert_eq!(ids, ["berry"]);
+    }
+
+    fn core_with(db: Db) -> Core {
+        Core::load(db, at(10, 9, 0))
     }
 }

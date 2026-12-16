@@ -7,6 +7,9 @@ import { loadSource } from "../../bottle3d/loadModel";
 import type { BottleModel, ModelSource, ModelStats } from "../../bottle3d/model";
 import type { Quat } from "../../bottle3d/orient";
 import { BottleScene, webglAvailable } from "../../bottle3d/scene";
+import type { Anchor } from "../../charms/anchors";
+import type { CustomPoint, Placement } from "../../charms/design";
+import type { DropTarget, EditorEvents } from "../../charms/editor";
 
 export type ViewerState =
   | { status: "loading" }
@@ -26,6 +29,24 @@ export interface ViewerHandle {
   swirl(): void;
   resetView(): void;
   capture(): string | null;
+  /** A charm card is dragged over the viewer: where would it snap? */
+  charmDragOver(clientX: number, clientY: number): DropTarget | null;
+  charmDragEnd(): void;
+  /** The angle round the bottle the camera looks from (for placing charms in view). */
+  facing(): number;
+}
+
+/** Charms on the bottle, and editing them (Studio's Charms mode). */
+export interface CharmProps {
+  placements: Placement[];
+  points?: CustomPoint[];
+  /** When set, charms can be selected, dragged and dropped. */
+  edit?: EditorEvents | null;
+  selectedKey?: string | null;
+  addingPoint?: boolean;
+  /** Play the equip animation for this charm (`n` makes repeats distinct). */
+  pop?: { key: string; n: number } | null;
+  onAnchors?: (anchors: Anchor[]) => void;
 }
 
 interface Props {
@@ -40,6 +61,7 @@ interface Props {
   /** Shrink model textures larger than this (pixels per side). Small viewers need far less. */
   maxTextureSize?: number;
   onState?: (s: ViewerState) => void;
+  charms?: CharmProps;
   className?: string;
   label?: string;
 }
@@ -47,7 +69,7 @@ interface Props {
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
-  { source, fill, seeThrough = true, autoRotate = false, interactive = true, pan = false, maxPixelRatio, maxTextureSize, onState, className, label },
+  { source, fill, seeThrough = true, autoRotate = false, interactive = true, pan = false, maxPixelRatio, maxTextureSize, onState, charms, className, label },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -61,7 +83,14 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
     swirl: () => scene.current?.swirl(),
     resetView: () => scene.current?.resetView(),
     capture: () => scene.current?.capture() ?? null,
+    charmDragOver: (x, y) => scene.current?.editCharms(editRef.current ?? NO_EDIT).dragOver(x, y) ?? null,
+    charmDragEnd: () => scene.current?.editCharms(editRef.current ?? NO_EDIT).dragEnd(),
+    facing: () => scene.current?.facing() ?? 0,
   }));
+  const editRef = useRef(charms?.edit);
+  editRef.current = charms?.edit;
+  const anchorsRef = useRef(charms?.onAnchors);
+  anchorsRef.current = charms?.onAnchors;
 
   // One renderer per mounted viewer; disposed (and its GL context released) on unmount.
   useEffect(() => {
@@ -101,6 +130,7 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
       .then(({ model, glb, orientation }) => {
         if (stale || scene.current !== s) return model.dispose();
         s.setModel(model, fillRef.current);
+        anchorsRef.current?.([...s.charms.anchors]);
         onStateRef.current?.({
           status: "ready",
           stats: model.stats,
@@ -127,11 +157,45 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
     };
   }, [source]);
 
+  // Charms: what hangs on the bottle, the user's points, and editing.
+  const placements = charms?.placements;
+  const points = charms?.points;
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    s.charms.setCustomPoints(points ?? []);
+    anchorsRef.current?.([...s.charms.anchors]);
+  }, [points]);
+  useEffect(() => scene.current?.setCharms(placements ?? []), [placements]);
+  const editing = !!charms?.edit;
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    if (editing) s.editCharms(editRef.current!);
+    else s.stopEditingCharms();
+  }, [editing]);
+  // Keep the editor's handlers current without recreating it.
+  useEffect(() => {
+    if (charms?.edit) scene.current?.editCharms(charms.edit);
+  }, [charms?.edit]);
+  const selectedKey = charms?.selectedKey ?? null;
+  useEffect(() => scene.current?.charms.select(selectedKey), [selectedKey, placements]);
+  const addingPoint = !!charms?.addingPoint;
+  useEffect(() => {
+    if (editing) scene.current?.editCharms(editRef.current!).setAddingPoint(addingPoint);
+  }, [addingPoint, editing]);
+  const pop = charms?.pop;
+  useEffect(() => {
+    if (pop) scene.current?.charms.pop(pop.key);
+  }, [pop]);
+
   useEffect(() => scene.current?.setFill(fill), [fill]);
   useEffect(() => scene.current?.setSeeThrough(seeThrough), [seeThrough]);
   useEffect(() => scene.current?.setAutoRotate(autoRotate), [autoRotate]);
 
   return <div ref={host} className={className} role="img" aria-label={label ?? "3D bottle"} />;
 });
+
+const NO_EDIT: EditorEvents = { onSelect: () => {}, onMove: () => {} };
 
 export default BottleViewer;

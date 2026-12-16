@@ -1,7 +1,7 @@
 // Display metadata for achievements. Unlock rules live in Rust
 // (`hydration.rs::qualifying_achievements`); ids must match.
 
-export type Glyph = "drop" | "half" | "crown" | "sun" | "waves" | "flame" | "shield" | "splash" | "moon" | "ocean";
+export type Glyph = "drop" | "half" | "crown" | "sun" | "waves" | "flame" | "shield" | "splash" | "moon" | "star" | "ocean";
 
 export interface AchievementMeta {
   id: string;
@@ -22,6 +22,7 @@ export const ACHIEVEMENTS: AchievementMeta[] = [
   { id: "water_warrior", title: "Water Warrior", description: "Reach your goal 7 days in a row.", glyph: "shield", colors: ["#c4b5fd", "#7c3aed"] },
   { id: "overflow", title: "Overflow", description: "Hit 150% of your goal in a day.", glyph: "splash", colors: ["#bae6fd", "#0284c7"] },
   { id: "fortnight", title: "Fortnight Flow", description: "Reach your goal 14 days in a row.", glyph: "moon", colors: ["#e9d5ff", "#a855f7"] },
+  { id: "monthly", title: "Full Moon Month", description: "Reach your goal 30 days in a row.", glyph: "star", colors: ["#fde7f3", "#e879a6"] },
   { id: "ocean", title: "Ocean", description: "Drink 100 litres with Minums.", glyph: "ocean", colors: ["#93c5fd", "#1d4ed8"] },
 ];
 

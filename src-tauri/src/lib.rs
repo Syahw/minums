@@ -26,6 +26,7 @@
 //! work to a short-lived thread or a channel.
 
 mod actions;
+mod charms;
 mod commands;
 mod core;
 mod db;
@@ -92,7 +93,7 @@ pub fn run() {
             commands::dismiss_reminder,
             commands::pause_reminders,
             commands::resume_reminders,
-            commands::set_island_frame,
+            commands::set_island_hit,
             commands::hide_island,
             commands::reset_island_position,
             commands::get_summary,
@@ -122,6 +123,13 @@ pub fn run() {
             commands::bottle_model,
             commands::drink_detach_bottle,
             commands::bottle_set_profile,
+            commands::charm_designs,
+            commands::charm_design_save,
+            commands::charm_design_rename,
+            commands::charm_design_duplicate,
+            commands::charm_design_delete,
+            commands::charm_design_activate,
+            commands::charms_mark_seen,
         ])
         .setup(|app| {
             // A menu bar utility: no Dock icon, no app switcher entry.
@@ -155,8 +163,10 @@ pub fn run() {
                 let mut geo = lock(&state.geo);
                 geo.anchor = window::load_anchor(&handle);
                 window::apply(&win, &mut geo);
+                geo.visible = true;
             }
             let moved = window::spawn_position_saver(handle.clone());
+            window::spawn_hit_tester(handle.clone());
             win.on_window_event({
                 let handle = handle.clone();
                 move |e| match e {

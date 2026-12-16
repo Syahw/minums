@@ -23,6 +23,9 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { CharmEditor, type EditorEvents } from "../charms/editor";
+import { CharmLibrary } from "../charms/library";
+import { CharmManager, type Placement } from "../charms/manager";
 import { setSeeThrough } from "./materials";
 import type { BottleModel } from "./model";
 import { WaterVolume } from "./water";
@@ -67,6 +70,11 @@ export class BottleScene {
   private visible = true;
   private disposed = false;
   private lastAzimuth = 0;
+  /** The bottle's spin as seen by its charms (rad/s), from the camera orbit. */
+  private spin = 0;
+  private readonly charmLib = new CharmLibrary();
+  readonly charms: CharmManager;
+  private editor: CharmEditor | null = null;
   private fitDistance = 3;
   /** The camera has been placed once; later model swaps keep the user's angle. */
   private framed = false;
@@ -77,6 +85,8 @@ export class BottleScene {
     private readonly opts: SceneOptions = {},
   ) {
     this.autoRotate = !!opts.autoRotate;
+    this.charms = new CharmManager(this.charmLib, !!opts.reducedMotion, () => this.invalidate());
+    this.scene.add(this.charms.group);
     // At 2× and above the pixels are already fine enough; 4× multisampled
     // colour and depth buffers would more than double the canvas's GPU memory.
     const dpr = Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 2);
@@ -153,6 +163,7 @@ export class BottleScene {
     this.water.setFill(fill, false);
     this.scene.add(this.water.group);
     setSeeThrough(model.shell, model.opaque && this.seeThrough);
+    this.charms.setBottle(model.outline, model.anchorHints, model.heightCm);
     const s = model.radius * 3.4;
     this.shadow.scale.set(s, s, 1);
     this.shadow.visible = true;
@@ -181,6 +192,43 @@ export class BottleScene {
     this.autoRotate = on;
     this.controls.autoRotate = on && !this.opts.reducedMotion;
     this.invalidate();
+  }
+
+  /** Show exactly these charms on the bottle. */
+  setCharms(placements: Placement[]) {
+    this.charms.set(placements);
+  }
+
+  /**
+   * Turn on charm editing (select, drag, drop, add points). Calling it again
+   * just updates the handlers.
+   */
+  editCharms(events: EditorEvents): CharmEditor {
+    if (this.editor) this.editor.setEvents(events);
+    else
+      this.editor = new CharmEditor(
+        {
+          camera: this.camera,
+          canvas: this.canvas,
+          controls: this.controls,
+          charms: this.charms,
+          bottle: () => this.model?.root ?? null,
+          invalidate: this.invalidate,
+        },
+        events,
+      );
+    return this.editor;
+  }
+
+  stopEditingCharms() {
+    this.editor?.dispose();
+    this.editor = null;
+    this.charms.select(null);
+  }
+
+  /** The angle round the bottle that faces the camera. */
+  facing(): number {
+    return this.controls.getAzimuthalAngle();
   }
 
   /** Give the water a little swirl (tap feedback). */
@@ -224,8 +272,11 @@ export class BottleScene {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.cleanups.forEach((f) => f());
+    this.stopEditingCharms();
     this.controls.dispose();
     this.clearModel();
+    this.charms.dispose();
+    this.charmLib.dispose();
     this.shadow.geometry.dispose();
     this.shadow.material.map?.dispose();
     this.shadow.material.dispose();
@@ -324,7 +375,8 @@ export class BottleScene {
     let down: { x: number; y: number } | null = null;
     const pd = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
     const pu = (e: PointerEvent) => {
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4 && this.controls.enabled) this.swirl(0.55);
+      // Not while editing charms: there a click selects.
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4 && this.controls.enabled && !this.editor) this.swirl(0.55);
       down = null;
     };
     this.canvas.addEventListener("pointerdown", pd);
@@ -359,10 +411,18 @@ export class BottleScene {
       this.water?.push(Math.cos(az) * dAz * 0.6, -Math.sin(az) * dAz * 0.6);
     }
     const wet = this.water?.update(dt) ?? false;
+    // Charms feel the bottle turn the opposite way to the camera's orbit.
+    const spin = -dAz / dt;
+    const spinAccel = (spin - this.spin) / dt;
+    this.spin = spin;
+    const swinging = this.charms.update(dt, spin, spinAccel);
     this.renderer.render(this.scene, this.camera);
 
-    if (moving || wet || this.controls.autoRotate) this.invalidate();
-    else this.last = 0;
+    if (moving || wet || swinging || this.controls.autoRotate) this.invalidate();
+    else {
+      this.last = 0;
+      this.spin = 0;
+    }
   };
 }
 

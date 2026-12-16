@@ -5,6 +5,9 @@
 
 import { isUsable, type Issue } from "./quality";
 
+/** Photos with a shorter long edge than this (720p webcams) capture noticeably less detail. */
+export const LOW_RES_EDGE = 1900;
+
 export type RingId = "level" | "high" | "flipped";
 
 export interface Ring {
@@ -104,7 +107,7 @@ export function assessSession(photos: PlanPhoto[]): SessionReport {
   }
   const longEdges = usablePhotos.map((p) => Math.max(p.width, p.height)).sort((a, b) => a - b);
   const median = longEdges[Math.floor(longEdges.length / 2)] ?? 0;
-  if (median > 0 && median < 1900) {
+  if (median > 0 && median < LOW_RES_EDGE) {
     checks.push({ id: "resolution", level: "warn", message: `Photos are ${median} px wide. A phone or a 1080p+ camera will capture more detail.` });
   }
 

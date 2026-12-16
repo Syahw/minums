@@ -51,14 +51,15 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 function Card({ b, active: selected }: { b: StudioBottle; active: boolean }) {
   const mode = useStudio((s) => s.mode);
-  const active = selected && mode === "view";
+  const active = selected && mode !== "scan";
   const fill = b.capacityMl ? b.currentMl / b.capacityMl : 0;
   return (
     <div className="group relative">
       <button
         className="relative flex w-full items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors hover:bg-[var(--hover)]"
         // Leaving the scanner keeps its photos; "Resume scan" brings them back.
-        onClick={() => setStudio({ selectedId: b.id, mode: "view" })}
+        // (Customising charms carries on with the newly picked bottle.)
+        onClick={() => setStudio((s) => ({ selectedId: b.id, mode: s.mode === "charms" ? "charms" : "view" }))}
         aria-current={active}
       >
         {active && (

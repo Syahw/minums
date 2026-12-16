@@ -5,7 +5,9 @@ use chrono::Local;
 use tauri::AppHandle;
 
 use crate::db::BottleSource;
-use crate::model::{Bottle, BottleProfile, DailySummary, LoggedPayload, Settings, Snapshot};
+use crate::model::{
+    Bottle, BottleProfile, CharmDesign, CharmSet, DailySummary, LoggedPayload, Settings, Snapshot,
+};
 use crate::updater::{self, UpdateInfo};
 use crate::{AppState, actions, lock, window};
 use tauri::{Emitter, Manager};
@@ -71,8 +73,12 @@ pub async fn resume_reminders(app: AppHandle) -> Res<()> {
 }
 
 #[tauri::command]
-pub async fn set_island_frame(app: AppHandle, width: f64, height: f64, interactive: bool) -> Res<bool> {
-    Ok(window::set_frame(&app, width, height, interactive))
+pub async fn set_island_hit(
+    app: AppHandle,
+    hit: window::Hit,
+    interactive: bool,
+) -> Res<Option<window::Layout>> {
+    Ok(window::set_hit(&app, hit, interactive))
 }
 
 #[tauri::command]
@@ -273,8 +279,7 @@ fn models_dir(app: &AppHandle) -> Res<std::path::PathBuf> {
 }
 
 fn with_core<T>(app: &AppHandle, f: impl FnOnce(&mut crate::core::Core) -> rusqlite::Result<T>) -> Res<T> {
-    let out =
-        f(&mut lock(&app.state::<AppState>().core)).map_err(|e| format!("Couldn't save the bottle: {e}"));
+    let out = f(&mut lock(&app.state::<AppState>().core)).map_err(|e| format!("Couldn't save: {e}"));
     actions::broadcast(app);
     out
 }
@@ -416,6 +421,56 @@ pub async fn drink_detach_bottle(app: AppHandle, id: i64) -> Res<bool> {
 #[tauri::command]
 pub async fn bottle_set_profile(app: AppHandle, id: i64, profile: BottleProfile) -> Res<bool> {
     with_core(&app, |c| c.set_bottle_profile(id, profile))
+}
+
+// ── charm designs ────────────────────────────────────────────────────────
+
+const GONE: &str = "That design or bottle no longer exists";
+
+#[tauri::command]
+pub async fn charm_designs(app: AppHandle, bottle_id: i64) -> Res<Vec<CharmDesign>> {
+    lock(&app.state::<AppState>().core).designs(bottle_id).map_err(|e| e.to_string())
+}
+
+/// Save into design `id`, or as a new design the bottle wears (`id` absent).
+#[tauri::command]
+pub async fn charm_design_save(
+    app: AppHandle,
+    bottle_id: i64,
+    id: Option<i64>,
+    name: Option<String>,
+    design: CharmSet,
+) -> Res<CharmDesign> {
+    with_core(&app, |c| c.save_design(bottle_id, id, name.as_deref(), design, Local::now()))?
+        .ok_or_else(|| GONE.into())
+}
+
+#[tauri::command]
+pub async fn charm_design_rename(app: AppHandle, id: i64, name: String) -> Res<CharmDesign> {
+    with_core(&app, |c| c.rename_design(id, &name, Local::now()))?.ok_or_else(|| GONE.into())
+}
+
+#[tauri::command]
+pub async fn charm_design_duplicate(app: AppHandle, id: i64) -> Res<CharmDesign> {
+    with_core(&app, |c| c.duplicate_design(id, Local::now()))?.ok_or_else(|| GONE.into())
+}
+
+#[tauri::command]
+pub async fn charm_design_delete(app: AppHandle, id: i64) -> Res<()> {
+    with_core(&app, |c| c.delete_design(id)).map(|_| ())
+}
+
+/// Wear a design (or none) on the bottle.
+#[tauri::command]
+pub async fn charm_design_activate(app: AppHandle, bottle_id: i64, id: Option<i64>) -> Res<()> {
+    if with_core(&app, |c| c.activate_design(bottle_id, id))? { Ok(()) } else { Err(GONE.into()) }
+}
+
+/// The user has seen these newly earned charms (clears their "New" badge).
+#[tauri::command]
+pub async fn charms_mark_seen(app: AppHandle, ids: Vec<String>) -> Res<()> {
+    let ids: Vec<String> = ids.into_iter().take(32).collect();
+    with_core(&app, |c| c.mark_charms_seen(&ids))
 }
 
 /// The bottle's 3D model (scans and imports), as raw bytes.

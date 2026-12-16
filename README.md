@@ -47,6 +47,7 @@ Most water reminders are notification spam. Minums is a small, living desktop co
 ### Your bottle, in 3D
 
 - **Bottle Studio** (the bottle button on the dashboard) is where your bottles live: three sample designs, models you import (`.glb`) and bottles you scan.
+- **Charms**: collectible 3D keychain charms earned by hydrating (first goal, 3-, 7-, 14- and 30-day streaks). In Bottle Studio's **Charms** mode, drag them onto your bottle, adjust and save looks as named designs; the dashboard bottle wears the active one. See [docs/CHARMS_PLAN.md](docs/CHARMS_PLAN.md).
 - **Scan a bottle.** A guided capture walks you round the bottle (or the bottle round on a turntable) and checks each photo for blur, light and overlap. Minums then builds the model on your Mac with Apple's Object Capture. Nothing is uploaded. This needs macOS 13 or later on a Mac that supports Object Capture; elsewhere you can still import a `.glb`. A textured, matte bottle works best: shiny steel and clear plastic are hard for photogrammetry.
 - **Track what's in it.** Pick the bottle you're using. Drinks you log come out of it, *Refill* tops it up, and the dashboard shows it in 3D with the water at its real level. Not every drink comes from your bottle: switch to *Other* when logging, or mark a drink *Not from bottle* afterwards. Your daily intake counts either way.
 - Settings → *3D bottle* switches the dashboard to a flat drawing.
@@ -163,7 +164,7 @@ To regenerate icons after editing `scripts/render-icons.mjs`, run `npm run icons
 ```
 
 Rust is the single source of truth. The UI renders snapshots and sends intents.
-For the reasoning behind that, the window-resizing choreography, focus handling and the threading model, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+For the reasoning behind that, the island window and click-through, focus handling and the threading model, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ## Platform notes
 

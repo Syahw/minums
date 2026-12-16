@@ -55,7 +55,7 @@ pub fn compute_streak(stats: &[DayStat], today: NaiveDate) -> Streak {
 }
 
 /// Achievement identifiers, in display order. Titles and artwork live in the UI.
-pub const ACHIEVEMENTS: [&str; 10] = [
+pub const ACHIEVEMENTS: [&str; 11] = [
     "first_sip",
     "halfway",
     "hydration_hero",
@@ -65,6 +65,7 @@ pub const ACHIEVEMENTS: [&str; 10] = [
     "water_warrior",
     "overflow",
     "fortnight",
+    "monthly",
     "ocean",
 ];
 
@@ -112,6 +113,9 @@ pub fn qualifying_achievements(i: &AchievementInput) -> Vec<&'static str> {
     }
     if i.current_streak >= 14 {
         out.push("fortnight");
+    }
+    if i.current_streak >= 30 {
+        out.push("monthly");
     }
     if i.lifetime_ml >= 100_000 {
         out.push("ocean");
@@ -211,6 +215,10 @@ mod tests {
             assert!(got.contains(&id), "{id}");
         }
         assert!(!got.contains(&"fortnight"));
+        let month = qualifying_achievements(&AchievementInput { current_streak: 30, ..base.clone() });
+        assert!(month.contains(&"monthly") && month.contains(&"fortnight"));
+        let almost = qualifying_achievements(&AchievementInput { current_streak: 29, ..base });
+        assert!(!almost.contains(&"monthly"));
     }
 
     #[test]

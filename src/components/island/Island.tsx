@@ -4,7 +4,8 @@ import { collapse, getState, useStore, type Mode } from "../../lib/store";
 import { Dashboard } from "../dashboard/Dashboard";
 import { ActionView } from "./ActionView";
 import { CompactView } from "./CompactView";
-import { ISLAND_SPRING, PAD, SHELL, windowSize } from "./geometry";
+import type { IslandHit, IslandLayout } from "../../lib/types";
+import { ISLAND_SHRINK, ISLAND_SPRING, SHELL, shellRect, union, windowSize } from "./geometry";
 import { LoggedView } from "./LoggedView";
 import { SummaryView } from "./SummaryView";
 
@@ -34,7 +35,8 @@ const SWAP = {
     opacity: 1,
     scale: 1,
     filter: "blur(0px)",
-    transition: { duration: 0.24, delay: s.shrink ? 0.08 : 0.04 },
+    // Leaving the dashboard, wait until the shell has mostly shrunk.
+    transition: { duration: 0.22, delay: s.shrink ? (s.heavy ? 0.13 : 0.08) : 0.04 },
   }),
   exit: (s: Swap) => ({
     opacity: 0,
@@ -44,9 +46,28 @@ const SWAP = {
   }),
 };
 
+/** The browser preview has no native window: the island sits at the top centre of the page. */
+function usePreviewLayout(): IslandLayout {
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  useEffect(() => {
+    const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return { width: size.w, height: size.h, ax: size.w / 2, ay: 0, growUp: false };
+}
+
+/** Until the app reports its layout: the island centred at the top of its window. */
+const fallback = windowSize("dashboard");
+const INITIAL: IslandLayout = { width: fallback.w, height: fallback.h, ax: fallback.w / 2, ay: 0, growUp: false };
+
+const same = (a: IslandHit, b: IslandHit) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
 /**
- * The morphing island. The native window is resized *around* the animation:
- * grown before expanding, shrunk after collapsing, so the spring never clips.
+ * The morphing island. Its native window never changes size (a resize shows a
+ * frame of stale layout); the island is drawn inside it, and the window lets
+ * the mouse through everywhere except over the area reported with
+ * `setIslandHit`: both states while morphing, the final one once settled.
  */
 export function Island() {
   const mode = useStore((s) => s.mode);
@@ -56,53 +77,67 @@ export function Island() {
   const [swap, setSwap] = useState<Swap>({ shrink: false, heavy: false });
   const shownRef = useRef<Mode>(mode);
   const [hovered, setHovered] = useState(false);
-  // Low on the screen the island grows upward, pinned by its bottom edge.
-  const [growUp, setGrowUp] = useState(false);
-  const frame = useRef({ ...windowSize("compact"), interactive: false });
+  const preview = usePreviewLayout();
+  const [native, setNative] = useState<IslandLayout | null>(null);
+  const isNative = backend?.isNative ?? false;
+  const layout = isNative ? (native ?? INITIAL) : preview;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const reported = useRef<{ hit: IslandHit; interactive: boolean } | null>(null);
 
-  const setFrame = useCallback(
-    (w: number, h: number, interactive: boolean) => {
-      const f = frame.current;
-      if (f.w === w && f.h === h && f.interactive === interactive) return Promise.resolve();
-      frame.current = { w, h, interactive };
-      return (backend?.setIslandFrame(w, h, interactive) ?? Promise.resolve(false)).then((up) => {
-        if (typeof up === "boolean") setGrowUp(up);
-      });
+  const report = useCallback(
+    (hit: IslandHit, interactive: boolean) => {
+      const r = reported.current;
+      if (r && r.interactive === interactive && same(r.hit, hit)) return;
+      reported.current = { hit, interactive };
+      backend
+        ?.setIslandHit(hit, interactive)
+        .then((l) => l && setNative((old) => (old && JSON.stringify(old) === JSON.stringify(l) ? old : l)))
+        .catch(() => {});
     },
     [backend],
   );
 
-  // 1) Mode changed: grow the window to fit both states, then morph.
+  // Native layout changes (a drag, another display) and native hover.
   useEffect(() => {
-    let cancelled = false;
-    const target = windowSize(mode);
-    const f = frame.current;
-    setFrame(Math.max(f.w, target.w), Math.max(f.h, target.h), mode === "dashboard")
-      .catch(() => {})
-      .finally(() => {
-        if (cancelled) return;
-        const prev = shownRef.current;
-        setSwap({ shrink: area(mode) < area(prev), heavy: mode === "dashboard" || prev === "dashboard" });
-        shownRef.current = mode;
-        setShown(mode);
-      });
+    if (!backend?.isNative) return;
+    let off: (() => void) | undefined;
+    let disposed = false;
+    void backend.onIsland({ layout: setNative, hover: setHovered }).then((f) => (disposed ? f() : (off = f)));
     return () => {
-      cancelled = true;
+      disposed = true;
+      off?.();
     };
-  }, [mode, setFrame]);
+  }, [backend]);
 
-  // 2) Morph finished: shrink the window to the new state's exact size.
+  // 1) Mode changed: take the mouse over both states, then morph.
+  useEffect(() => {
+    const prev = shownRef.current;
+    if (prev === mode) return;
+    const l = layoutRef.current;
+    report(union(shellRect(prev, l), shellRect(mode, l)), mode === "dashboard");
+    setSwap({ shrink: area(mode) < area(prev), heavy: mode === "dashboard" || prev === "dashboard" });
+    shownRef.current = mode;
+    setShown(mode);
+  }, [mode, report]);
+
+  // 2) Morph finished (or the layout moved): only the island itself takes the mouse.
   const settle = useCallback(() => {
     const m = getState().mode;
-    if (m !== shown) return; // another change is already in flight
-    const t = windowSize(m);
-    setFrame(t.w, t.h, m === "dashboard").catch(() => {});
-  }, [shown, setFrame]);
+    if (m !== shownRef.current) return; // another change is already in flight
+    report(shellRect(m, layoutRef.current), m === "dashboard");
+  }, [report]);
 
   useEffect(() => {
     const t = window.setTimeout(settle, 700); // fallback if no animation ran
     return () => window.clearTimeout(t);
   }, [shown, settle]);
+
+  // At start, and whenever the layout moves: report the island where it now is.
+  const layoutKey = `${layout.width}|${layout.height}|${layout.ax}|${layout.ay}|${layout.growUp}`;
+  useEffect(() => {
+    settle();
+  }, [layoutKey, settle]);
 
   // Auto-collapse transient states unless the pointer is resting on them.
   useEffect(() => {
@@ -128,22 +163,22 @@ export function Island() {
   }, [shown, backend]);
 
   const size = SHELL[shown];
+  const rect = shellRect(shown, layout);
 
   return (
-    <div
-      className={`flex h-full w-full justify-center ${growUp ? "items-end" : "items-start"}`}
-      style={growUp ? { paddingBottom: PAD.bottom } : { paddingTop: PAD.top }}
-    >
+    <div className="relative h-full w-full">
       <motion.div
         className="island-shell"
         data-mode={shown}
         data-attention={shown === "compact" && pending}
         initial={false}
-        animate={{ width: size.w, height: size.h, borderRadius: size.r }}
-        transition={ISLAND_SPRING}
+        style={{ position: "absolute" }}
+        animate={{ left: rect.x, top: rect.y, width: size.w, height: size.h, borderRadius: size.r }}
+        transition={swap.shrink && swap.heavy ? ISLAND_SHRINK : ISLAND_SPRING}
         onAnimationComplete={settle}
         onHoverStart={() => setHovered(true)}
-        onHoverEnd={() => setHovered(false)}
+        // Natively, leaving is reported by the hit tester (the window stops getting events).
+        onHoverEnd={() => !isNative && setHovered(false)}
         role="region"
         aria-label="Minums"
       >

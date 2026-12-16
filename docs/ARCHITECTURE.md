@@ -24,7 +24,7 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 | `hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
 | `scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
 | `messages.rs` | Context-aware copy with a no-repeat rotation |
-| `db.rs` | Schema migrations (`PRAGMA user_version`, now v2), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), key/value store |
+| `db.rs` | Schema migrations (`PRAGMA user_version`, now v5), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, key/value store |
 | `core.rs` | Business operations plus the heartbeat (`Core::tick`); no Tauri |
 | `actions.rs` | Side effects shared by commands, the tray and the heartbeat: mutate `Core`, then emit events |
 | `commands.rs` | IPC surface (all `async`, so they run off the main thread) |
@@ -46,7 +46,15 @@ drinks(id, amount_ml, drink_type, logged_at /*epoch ms*/, day /*YYYY-MM-DD*/)
 days(day PRIMARY KEY, goal_ml)        -- the goal that applied that day
 achievements(id PRIMARY KEY, unlocked_at)
 kv(key PRIMARY KEY, value /*JSON*/)   -- settings, scheduler state, island anchor…
+bottles(id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, profile /*JSON*/, …)
+bottle_designs(id, bottle_id → bottles ON DELETE CASCADE, name, points /*JSON hook points*/, active, created_at, updated_at)
+                                      -- at most one active design per bottle (partial unique index)
+bottle_equipped_charms(design_id → bottle_designs ON DELETE CASCADE, slot, charm_id, anchor_id,
+                       pos_x/y/z, rot_x/y/z, scale, swing, sort)   -- PRIMARY KEY (design_id, slot)
+user_charms(charm_id PRIMARY KEY, unlocked_at, achievement, seen)   -- each charm granted once
 ```
+
+The charm catalog (names, art, rarity, unlock rules) ships in code (`src/charms/catalog.ts`), not in the database. Placements are stored in the bottle's normalised space, so they survive a rebuilt model. Each bottle in the snapshot carries the design it wears (`charms`), so the dashboard and Studio redraw it on any change. Charms are earned through achievements (`charms.rs::CHARM_REWARDS`, checked against the catalog by `src/charms/rewards.test.ts`): granted once, when the achievement is earned, or at startup for achievements earned before charms existed. A design can only be saved with earned charms.
 
 Each drink stores its hydration `day` at insert time, so a later change to the rollover hour doesn't rewrite history. Per-day goals mean that raising your goal today doesn't retroactively break yesterday's streak.
 
@@ -79,16 +87,17 @@ Each heartbeat calls `scheduler::tick(state, settings, now, idle_secs)`:
 
 ## The island: window choreography
 
-A transparent window can't be partially click-through on both platforms, so the window always matches the island's *current* size. That avoids an invisible rectangle blocking clicks on your desktop. To morph smoothly:
+The island's window has **one fixed size**, big enough for the dashboard, and never resizes while the island morphs. Resizing a webview shows one frame of stale layout: the old page drawn in the new window, so the island visibly jumped and was cut off. Instead:
 
-1. **Expanding:** the UI asks Rust to grow the window to `max(current, target)`, *then* starts the spring animation.
-2. **Collapsing:** the spring shrinks the shell first, and when it completes (or after a fallback timeout) the window is shrunk to fit.
+1. The UI draws the island inside the window at the position Rust reports (`IslandLayout`: where the anchor is inside the window, and whether to grow up). Morphing is pure CSS animation.
+2. The window is **click-through everywhere except over the island**. No platform lets part of a transparent window pass clicks through, so a hit-test thread follows the pointer (every 30 ms near the island, 120 ms elsewhere, 400 ms while it's hidden) and toggles `set_ignore_cursor_events`. The UI reports the island's rectangle with `set_island_hit`: the union of both states while morphing, the final one once settled. Moving onto or off the island is also sent to the UI as a hover event, because a window that ignores the mouse gets no mouse-leave.
+3. Leaving the dashboard uses a fast, non-bouncy tween and fades the smaller view in once the shell has nearly shrunk, so no empty box shows behind it.
 
 Rust lays the window out around an **anchor**, the top-centre of the compact pill, in physical pixels of the virtual desktop:
 
 - In the **upper half** of a display the island grows downward from the anchor. In the **lower half** it grows upward, so the pill never jumps.
 - The frame is clamped into the display's work area (outside the menu bar, Dock and taskbar).
-- Sizes come from the UI in logical pixels and are scaled by the *anchor's monitor's* scale factor, which handles mixed-DPI setups.
+- The window size is logical and scaled by the *anchor's monitor's* scale factor, which handles mixed-DPI setups. Near a screen edge the window is clamped and the UI moves the island off-centre inside it, so the pill still sits on its anchor.
 - A drag fires `Moved` events. These are debounced (350 ms), and our own `set_position` calls are recognised and ignored, so only real drags update the persisted anchor.
 - Every 10 s the heartbeat checks that the anchor is still on a connected display, and moves the island home if it isn't.
 

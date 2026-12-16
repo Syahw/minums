@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
+import { charmById } from "../../charms/catalog";
 import { STREAK_MILESTONES, achievementById } from "../../lib/achievements";
 import { fmtMl, pct } from "../../lib/format";
 import { call, collapse, useStore } from "../../lib/store";
@@ -8,9 +9,9 @@ import { Droplet } from "../ui/Droplet";
 import { CheckIcon, FlameIcon, UndoIcon } from "../ui/Icons";
 import { Medal } from "../ui/Medal";
 
-type Step = { kind: "logged" } | { kind: "goal" } | { kind: "achievement"; id: string } | { kind: "undone" };
+type Step = { kind: "logged" } | { kind: "goal" } | { kind: "achievement"; id: string } | { kind: "charm"; id: string } | { kind: "undone" };
 
-const DURATION: Record<Step["kind"], number> = { logged: 2400, goal: 2800, achievement: 2700, undone: 900 };
+const DURATION: Record<Step["kind"], number> = { logged: 2400, goal: 2800, achievement: 2700, charm: 3600, undone: 900 };
 
 /** Confirmation after logging, followed by any celebrations it earned. */
 export function LoggedView() {
@@ -23,6 +24,7 @@ export function LoggedView() {
       { kind: "logged" },
       ...(logged.goalReached ? [{ kind: "goal" } as Step] : []),
       ...logged.unlocked.map((id) => ({ kind: "achievement", id }) as Step),
+      ...(logged.charms ?? []).filter((id) => charmById(id)).map((id) => ({ kind: "charm", id }) as Step),
     ];
   }, [logged]);
 
@@ -51,7 +53,7 @@ export function LoggedView() {
     <div className="relative h-full">
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={step.kind === "achievement" ? step.id : step.kind}
+          key={step.kind === "achievement" || step.kind === "charm" ? `${step.kind}-${step.id}` : step.kind}
           className="absolute inset-0 flex items-center gap-3 px-[18px]"
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -61,6 +63,7 @@ export function LoggedView() {
           {step.kind === "logged" && <Poured onUndo={() => setUndone(true)} />}
           {step.kind === "goal" && <GoalReached />}
           {step.kind === "achievement" && <Unlocked id={step.id} />}
+          {step.kind === "charm" && <CharmUnlocked id={step.id} />}
           {step.kind === "undone" && (
             <div className="text-fg-2 flex w-full items-center justify-center gap-2 text-[13px]">
               <UndoIcon size={14} /> Removed {logged.drink.amountMl} ml
@@ -172,6 +175,37 @@ function Unlocked({ id }: { id: string }) {
         <div className="truncate text-[15px] font-semibold">{meta.title}</div>
         <div className="text-fg-2 truncate text-[11.5px]">{meta.description}</div>
       </div>
+    </>
+  );
+}
+
+/** A charm earned: it swings in on its keyring. The picture is a static asset, so the island never loads 3D. */
+function CharmUnlocked({ id }: { id: string }) {
+  const def = charmById(id);
+  if (!def) return null;
+  return (
+    <>
+      <div className="relative grid h-[52px] w-[52px] shrink-0 place-items-center">
+        <Burst count={12} radius={40} />
+        <motion.img
+          src={`/charms/${def.id}.png`}
+          alt=""
+          draggable={false}
+          className="h-[56px] w-[56px] object-contain"
+          style={{ transformOrigin: "50% 6%", filter: `drop-shadow(0 4px 10px color-mix(in srgb, ${def.accent} 55%, transparent))` }}
+          initial={{ rotate: -40, scale: 0.5, opacity: 0 }}
+          animate={{ rotate: 0, scale: 1, opacity: 1 }}
+          transition={{ rotate: { type: "spring", stiffness: 90, damping: 6 }, scale: { type: "spring", stiffness: 300, damping: 14 }, opacity: { duration: 0.2 } }}
+        />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="text-aqua text-[11px] font-semibold tracking-[0.06em] uppercase">Charm unlocked</div>
+        <div className="truncate text-[15px] font-semibold">{def.name}</div>
+        <div className="text-fg-2 truncate text-[11.5px]">Try it on your bottle.</div>
+      </div>
+      <button className="chip h-[28px] shrink-0 text-[12px]" onClick={() => void call((b) => b.openStudio())}>
+        Open
+      </button>
     </>
   );
 }

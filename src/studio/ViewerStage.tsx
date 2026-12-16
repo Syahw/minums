@@ -1,9 +1,14 @@
 import { AnimatePresence, motion } from "motion/react";
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottleSilhouette } from "../components/bottle/BottleSilhouette";
-import type { ViewerHandle, ViewerState } from "../components/bottle/BottleViewer";
+import type { CharmProps, ViewerHandle, ViewerState } from "../components/bottle/BottleViewer";
+import type { Anchor } from "../charms/anchors";
+import { setDropZone } from "./charms/drag";
+import { repoFor } from "./charms/repo";
+import * as charms from "./charms/store";
+import type { Design } from "../charms/design";
 import { BottleIcon, EyeIcon, FocusIcon, RotateIcon, WavesIcon } from "../components/ui/Icons";
-import { rememberProfile, selected, setStudio, updateBottle, useStudio } from "./state";
+import { rememberProfile, selected, setStudio, updateBottle, useStudio, type StudioBottle } from "./state";
 
 // three.js is only fetched once the stage mounts.
 const BottleViewer = lazy(() => import("../components/bottle/BottleViewer"));
@@ -15,6 +20,7 @@ export function ViewerStage() {
   const viewer = useStudio((s) => s.viewer);
   const handle = useRef<ViewerHandle>(null);
   const [attempt, setAttempt] = useState(0);
+  const charmProps = useCharmProps(bottle, handle);
   const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
 
   const onState = useCallback(
@@ -46,6 +52,7 @@ export function ViewerStage() {
             autoRotate={autoRotate}
             pan
             onState={onState}
+            charms={charmProps}
             className="absolute inset-0"
             label={`${bottle.name}, ${Math.round(fill * 100)}% full. Drag to rotate.`}
           />
@@ -105,11 +112,98 @@ export function ViewerStage() {
         </div>
       )}
 
-      <div className="text-fg-3 pointer-events-none absolute inset-x-0 bottom-3 text-center text-[11px]">
-        Drag to rotate · Scroll to zoom · Right-drag to pan · Click to swirl
-      </div>
+      <StageHint />
     </main>
   );
+}
+
+function StageHint() {
+  const editing = useStudio((s) => s.mode === "charms");
+  const addingPoint = charms.useCharms((s) => s.addingPoint);
+  const dragging = charms.useCharms((s) => !!s.drag);
+  const text = !editing
+    ? "Drag to rotate · Scroll to zoom · Right-drag to pan · Click to swirl"
+    : addingPoint
+      ? "Click the bottle where the new hook point should go · Esc to cancel"
+      : dragging
+        ? "Drop it on a glowing ring or point"
+        : "Drag charms onto the bottle · Click a charm to edit it, drag it to move it · Drag elsewhere to rotate";
+  return (
+    <div className="text-fg-3 pointer-events-none absolute inset-x-0 bottom-3 text-center text-[11px]" aria-live="polite">
+      {text}
+    </div>
+  );
+}
+
+const BARE: Design = { placements: [], points: [] };
+
+/**
+ * The charms on the stage: the design the bottle wears when viewing, the draft
+ * (and a previewed charm) when customising, with editing switched on.
+ */
+function useCharmProps(bottle: StudioBottle, handle: React.RefObject<ViewerHandle | null>): CharmProps {
+  const editing = useStudio((s) => s.mode === "charms");
+  const saved = (bottle.charms as Design | null | undefined) ?? BARE;
+  const draft = charms.useCharms((s) => s.draft);
+  const preview = charms.useCharms((s) => s.preview);
+  const selectedKey = charms.useCharms((s) => s.selectedKey);
+  const addingPoint = charms.useCharms((s) => s.addingPoint);
+  const pop = charms.useCharms((s) => s.pop);
+
+  // A kept sample becomes a different (saved) bottle, so the store follows `dbId` too.
+  const bottleRef = useRef(bottle);
+  bottleRef.current = bottle;
+  useEffect(() => {
+    if (editing) void charms.openFor(bottle.id, repoFor(bottleRef.current));
+    else charms.close();
+  }, [editing, bottle.id, bottle.dbId]);
+
+  // Dragging a card from the collection: the stage is where it can land.
+  useEffect(() => {
+    if (!editing) return;
+    charms.setFacingSource(() => handle.current?.facing() ?? 0);
+    const off = setDropZone({
+      over: (x, y) => handle.current?.charmDragOver(x, y) ?? null,
+      end: () => handle.current?.charmDragEnd(),
+    });
+    return () => {
+      off();
+      charms.setFacingSource(null);
+    };
+  }, [editing, handle]);
+
+  const edit = useMemo(
+    () =>
+      editing
+        ? {
+            onSelect: (key: string | null) => {
+              if (key && key === charms.getCharms().preview?.key) return;
+              charms.select(key);
+            },
+            onMove: (key: string, anchorId: Anchor["id"], position: [number, number, number]) => {
+              const s = charms.getCharms();
+              if (s.preview?.key === key) charms.setCharms({ preview: { ...s.preview, anchorId, position } });
+              else charms.move(key, anchorId, position);
+            },
+            onAddPoint: charms.addPoint,
+          }
+        : null,
+    [editing],
+  );
+
+  const design = editing ? draft : saved;
+  const placements = useMemo(() => (editing && preview ? [...draft.placements, preview] : design.placements), [editing, preview, draft, design]);
+  return {
+    placements,
+    points: design.points,
+    edit,
+    selectedKey: editing ? selectedKey : null,
+    addingPoint: editing && addingPoint,
+    pop: editing ? pop : null,
+    onAnchors: (a) => {
+      charms.setCharms({ anchors: a });
+    },
+  };
 }
 
 const toolbarStyle = {

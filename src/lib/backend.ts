@@ -2,7 +2,11 @@ import type {
   Bottle,
   BottlePatch,
   BottleProfile,
+  CharmDesign,
+  CharmSet,
   DailySummary,
+  IslandHit,
+  IslandLayout,
   NewBottle,
   LoggedPayload,
   ReminderPayload,
@@ -37,8 +41,14 @@ export interface Backend {
   dismissReminder(): Promise<void>;
   pauseReminders(minutes: number | null): Promise<void>;
   resumeReminders(): Promise<void>;
-  /** Resolves to true when the island sits low on screen and grows upward. */
-  setIslandFrame(width: number, height: number, interactive: boolean): Promise<boolean>;
+  /**
+   * Report where the island is drawn (the native window lets the mouse through
+   * everywhere else) and whether it takes keyboard input. Resolves to the
+   * layout to draw with, or null in the browser preview.
+   */
+  setIslandHit(hit: IslandHit, interactive: boolean): Promise<IslandLayout | null>;
+  /** Layout changes (drags, display changes) and native hover over the island. */
+  onIsland(h: { layout: (l: IslandLayout) => void; hover: (inside: boolean) => void }): Promise<() => void>;
   hideIsland(minutes: number | null): Promise<void>;
   resetIslandPosition(): Promise<void>;
   getSummary(day?: string): Promise<DailySummary>;
@@ -64,6 +74,20 @@ export interface Backend {
   setBottleProfile(id: number, profile: BottleProfile): Promise<void>;
   /** "Not from my bottle": the drink still counts; its water goes back. */
   detachDrink(drinkId: number): Promise<boolean>;
+
+  // Charm designs (the snapshot's bottles carry the one each is wearing).
+  charmDesigns(bottleId: number): Promise<CharmDesign[]>;
+  /** Save into design `id`, or as a new design the bottle wears (`id` null). */
+  saveCharmDesign(bottleId: number, id: number | null, design: CharmSet, name?: string): Promise<CharmDesign>;
+  renameCharmDesign(id: number, name: string): Promise<CharmDesign>;
+  /** A copy, not worn, named "… copy". */
+  duplicateCharmDesign(id: number): Promise<CharmDesign>;
+  /** If it was worn, the bottle wears its most recently changed other design. */
+  deleteCharmDesign(id: number): Promise<void>;
+  /** Wear a design, or none. */
+  activateCharmDesign(bottleId: number, id: number | null): Promise<void>;
+  /** Clear the "New" badge on newly earned charms. */
+  markCharmsSeen(ids: string[]): Promise<void>;
   startDragging(): Promise<void>;
   subscribe(handlers: BackendEvents): Promise<() => void>;
 }
@@ -88,8 +112,14 @@ async function createTauriBackend(): Promise<Backend> {
     dismissReminder: () => invoke("dismiss_reminder"),
     pauseReminders: (minutes) => invoke("pause_reminders", { minutes }),
     resumeReminders: () => invoke("resume_reminders"),
-    setIslandFrame: (width, height, interactive) =>
-      invoke("set_island_frame", { width, height, interactive }),
+    setIslandHit: (hit, interactive) => invoke("set_island_hit", { hit, interactive }),
+    async onIsland(h) {
+      const offs = await Promise.all([
+        listen<IslandLayout>("minums://island-layout", (e) => h.layout(e.payload)),
+        listen<boolean>("minums://island-hover", (e) => h.hover(e.payload)),
+      ]);
+      return () => offs.forEach((off) => off());
+    },
     hideIsland: (minutes) => invoke("hide_island", { minutes }),
     resetIslandPosition: () => invoke("reset_island_position"),
     getSummary: (day) => invoke("get_summary", { day }),
@@ -108,6 +138,13 @@ async function createTauriBackend(): Promise<Backend> {
       await invoke("bottle_set_profile", { id, profile });
     },
     detachDrink: (id) => invoke("drink_detach_bottle", { id }),
+    charmDesigns: (bottleId) => invoke("charm_designs", { bottleId }),
+    saveCharmDesign: (bottleId, id, design, name) => invoke("charm_design_save", { bottleId, id, name, design }),
+    renameCharmDesign: (id, name) => invoke("charm_design_rename", { id, name }),
+    duplicateCharmDesign: (id) => invoke("charm_design_duplicate", { id }),
+    deleteCharmDesign: (id) => invoke("charm_design_delete", { id }),
+    activateCharmDesign: (bottleId, id) => invoke("charm_design_activate", { bottleId, id }),
+    markCharmsSeen: (ids) => invoke("charms_mark_seen", { ids }),
     startDragging: () => getCurrentWindow().startDragging(),
     async subscribe(h) {
       const offs = await Promise.all([

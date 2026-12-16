@@ -6,7 +6,12 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::model::{Bottle, BottleProfile, DayStat, Drink, Lifetime};
+use std::collections::HashMap;
+
+use crate::model::{
+    Bottle, BottleProfile, CharmDesign, CharmPlacement, CharmSet, DayStat, Drink, HookPoint, Lifetime,
+    UserCharm,
+};
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -53,6 +58,40 @@ const MIGRATIONS: &[&str] = &[
     // v3: the bottle's measured shape (JSON outline + cavity), so the 2D view
     // can draw a scanned bottle without loading its 3D model.
     "ALTER TABLE bottles ADD COLUMN profile TEXT;",
+    // v4: charm designs. A bottle has any number of named designs and wears at
+    // most one (`active`). Each design's charms are rows; the user's own hook
+    // points are a small JSON list. The charm catalog itself ships with the app.
+    "CREATE TABLE bottle_designs (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        bottle_id   INTEGER NOT NULL REFERENCES bottles(id) ON DELETE CASCADE,
+        name        TEXT    NOT NULL,
+        points      TEXT    NOT NULL DEFAULT '[]',
+        active      INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+     );
+     CREATE INDEX idx_designs_bottle ON bottle_designs(bottle_id);
+     CREATE UNIQUE INDEX idx_designs_active ON bottle_designs(bottle_id) WHERE active = 1;
+     CREATE TABLE bottle_equipped_charms (
+        design_id  INTEGER NOT NULL REFERENCES bottle_designs(id) ON DELETE CASCADE,
+        slot       TEXT    NOT NULL,
+        charm_id   TEXT    NOT NULL,
+        anchor_id  TEXT    NOT NULL,
+        pos_x REAL NOT NULL, pos_y REAL NOT NULL, pos_z REAL NOT NULL,
+        rot_x REAL NOT NULL, rot_y REAL NOT NULL, rot_z REAL NOT NULL,
+        scale      REAL    NOT NULL CHECK (scale BETWEEN 0.6 AND 1.6),
+        swing      REAL,
+        sort       INTEGER NOT NULL,
+        PRIMARY KEY (design_id, slot),
+        UNIQUE (design_id, charm_id)
+     );",
+    // v5: charms the user has earned, each once, with the achievement that earned it.
+    "CREATE TABLE user_charms (
+        charm_id     TEXT    PRIMARY KEY,
+        unlocked_at  INTEGER NOT NULL,
+        achievement  TEXT    NOT NULL,
+        seen         INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
+     );",
 ];
 
 const BOTTLE_COLS: &str = "id, name, kind, sample_id, scan_id, model_file, capacity_ml, current_ml, created_at, updated_at, profile";
@@ -71,8 +110,43 @@ fn bottle_row(r: &rusqlite::Row) -> rusqlite::Result<Bottle> {
         updated_at: r.get(9)?,
         // A malformed shape is just dropped (the UI then measures it again).
         profile: r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str(&s).ok()),
+        charms: None,
     })
 }
+
+const DESIGN_COLS: &str = "id, bottle_id, name, points, active, created_at, updated_at";
+
+fn design_row(r: &rusqlite::Row) -> rusqlite::Result<CharmDesign> {
+    let points: Vec<HookPoint> = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+    Ok(CharmDesign {
+        id: r.get(0)?,
+        bottle_id: r.get(1)?,
+        name: r.get(2)?,
+        active: r.get(4)?,
+        set: CharmSet { placements: Vec::new(), points },
+        created_at: r.get(5)?,
+        updated_at: r.get(6)?,
+    })
+}
+
+fn placement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, CharmPlacement)> {
+    Ok((
+        r.get(0)?,
+        CharmPlacement {
+            key: r.get(1)?,
+            charm_id: r.get(2)?,
+            anchor_id: r.get(3)?,
+            position: [r.get(4)?, r.get(5)?, r.get(6)?],
+            rotation: [r.get(7)?, r.get(8)?, r.get(9)?],
+            scale: r.get(10)?,
+            swing: r.get(11)?,
+        },
+    ))
+}
+
+const PLACEMENT_SELECT: &str =
+    "SELECT design_id, slot, charm_id, anchor_id, pos_x, pos_y, pos_z, rot_x, rot_y, rot_z, scale, swing
+     FROM bottle_equipped_charms";
 
 /// What a new bottle is made from.
 #[derive(Debug, Clone, PartialEq)]
@@ -295,13 +369,23 @@ impl Db {
             .conn
             .prepare_cached(&format!("SELECT {BOTTLE_COLS} FROM bottles ORDER BY created_at, id"))?;
         let rows = stmt.query_map([], bottle_row)?;
-        rows.collect()
+        let mut bottles: Vec<Bottle> = rows.collect::<DbResult<_>>()?;
+        let mut worn = self.worn_charms()?;
+        for b in &mut bottles {
+            b.charms = worn.remove(&b.id);
+        }
+        Ok(bottles)
     }
 
     pub fn bottle(&self, id: i64) -> DbResult<Option<Bottle>> {
-        self.conn
+        let b = self
+            .conn
             .query_row(&format!("SELECT {BOTTLE_COLS} FROM bottles WHERE id = ?1"), [id], bottle_row)
-            .optional()
+            .optional()?;
+        Ok(b.map(|mut b| {
+            b.charms = self.active_design(b.id).ok().flatten().map(|d| d.set);
+            b
+        }))
     }
 
     /// Create a bottle. A scan has at most one bottle: asking again returns it.
@@ -387,6 +471,216 @@ impl Db {
             self.conn.execute("DELETE FROM bottles WHERE id = ?1", [id])?;
         }
         Ok(b)
+    }
+
+    // ── charm designs ────────────────────────────────────────────────────
+
+    /// The charms each bottle is wearing (its active design), by bottle id.
+    fn worn_charms(&self) -> DbResult<HashMap<i64, CharmSet>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!("SELECT {DESIGN_COLS} FROM bottle_designs WHERE active = 1"))?;
+        let designs: Vec<CharmDesign> = stmt.query_map([], design_row)?.collect::<DbResult<_>>()?;
+        let mut by_design: HashMap<i64, Vec<CharmPlacement>> = HashMap::new();
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{PLACEMENT_SELECT} WHERE design_id IN (SELECT id FROM bottle_designs WHERE active = 1) ORDER BY design_id, sort"
+        ))?;
+        for row in stmt.query_map([], placement_row)? {
+            let (design, p) = row?;
+            by_design.entry(design).or_default().push(p);
+        }
+        Ok(designs
+            .into_iter()
+            .map(|d| {
+                let placements = by_design.remove(&d.id).unwrap_or_default();
+                (d.bottle_id, CharmSet { placements, points: d.set.points })
+            })
+            .collect())
+    }
+
+    fn with_placements(&self, mut d: CharmDesign) -> DbResult<CharmDesign> {
+        let mut stmt =
+            self.conn.prepare_cached(&format!("{PLACEMENT_SELECT} WHERE design_id = ?1 ORDER BY sort"))?;
+        d.set.placements =
+            stmt.query_map([d.id], placement_row)?.map(|r| r.map(|(_, p)| p)).collect::<DbResult<_>>()?;
+        Ok(d)
+    }
+
+    /// A bottle's designs, oldest first.
+    pub fn designs(&self, bottle_id: i64) -> DbResult<Vec<CharmDesign>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {DESIGN_COLS} FROM bottle_designs WHERE bottle_id = ?1 ORDER BY created_at, id"
+        ))?;
+        let rows: Vec<CharmDesign> = stmt.query_map([bottle_id], design_row)?.collect::<DbResult<_>>()?;
+        rows.into_iter().map(|d| self.with_placements(d)).collect()
+    }
+
+    pub fn design(&self, id: i64) -> DbResult<Option<CharmDesign>> {
+        let d = self
+            .conn
+            .query_row(&format!("SELECT {DESIGN_COLS} FROM bottle_designs WHERE id = ?1"), [id], design_row)
+            .optional()?;
+        d.map(|d| self.with_placements(d)).transpose()
+    }
+
+    pub fn active_design(&self, bottle_id: i64) -> DbResult<Option<CharmDesign>> {
+        let d = self
+            .conn
+            .query_row(
+                &format!("SELECT {DESIGN_COLS} FROM bottle_designs WHERE bottle_id = ?1 AND active = 1"),
+                [bottle_id],
+                design_row,
+            )
+            .optional()?;
+        d.map(|d| self.with_placements(d)).transpose()
+    }
+
+    fn write_placements(tx: &rusqlite::Transaction, design: i64, set: &CharmSet) -> DbResult<()> {
+        tx.execute("DELETE FROM bottle_equipped_charms WHERE design_id = ?1", [design])?;
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO bottle_equipped_charms(design_id, slot, charm_id, anchor_id, pos_x, pos_y, pos_z, rot_x, rot_y, rot_z, scale, swing, sort)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?;
+        for (i, p) in set.placements.iter().enumerate() {
+            stmt.execute(params![
+                design,
+                p.key,
+                p.charm_id,
+                p.anchor_id,
+                p.position[0],
+                p.position[1],
+                p.position[2],
+                p.rotation[0],
+                p.rotation[1],
+                p.rotation[2],
+                p.scale,
+                p.swing,
+                i as i64
+            ])?;
+        }
+        Ok(())
+    }
+
+    fn points_json(set: &CharmSet) -> String {
+        serde_json::to_string(&set.points).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// A new design for a bottle. `active` makes the bottle wear it. None if the bottle is gone.
+    /// The set must already be sanitised.
+    pub fn create_design(
+        &self,
+        bottle_id: i64,
+        name: &str,
+        set: &CharmSet,
+        active: bool,
+        now: i64,
+    ) -> DbResult<Option<CharmDesign>> {
+        if self.bottle(bottle_id)?.is_none() {
+            return Ok(None);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        if active {
+            tx.execute("UPDATE bottle_designs SET active = 0 WHERE bottle_id = ?1", [bottle_id])?;
+        }
+        tx.execute(
+            "INSERT INTO bottle_designs(bottle_id, name, points, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            params![bottle_id, name, Self::points_json(set), active, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        Self::write_placements(&tx, id, set)?;
+        tx.commit()?;
+        self.design(id)
+    }
+
+    /// Replace a design's charms and hook points. The set must already be sanitised.
+    pub fn update_design(&self, id: i64, set: &CharmSet, now: i64) -> DbResult<Option<CharmDesign>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let n = tx.execute(
+            "UPDATE bottle_designs SET points = ?1, updated_at = ?2 WHERE id = ?3",
+            params![Self::points_json(set), now, id],
+        )?;
+        if n == 0 {
+            return Ok(None);
+        }
+        Self::write_placements(&tx, id, set)?;
+        tx.commit()?;
+        self.design(id)
+    }
+
+    pub fn rename_design(&self, id: i64, name: &str, now: i64) -> DbResult<Option<CharmDesign>> {
+        self.conn.execute(
+            "UPDATE bottle_designs SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![name, now, id],
+        )?;
+        self.design(id)
+    }
+
+    /// Wear `id` (or nothing) on the bottle. False if `id` isn't one of its designs.
+    pub fn activate_design(&self, bottle_id: i64, id: Option<i64>) -> DbResult<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(id) = id {
+            let mine: Option<i64> = tx
+                .query_row("SELECT bottle_id FROM bottle_designs WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?;
+            if mine != Some(bottle_id) {
+                return Ok(false);
+            }
+        }
+        tx.execute("UPDATE bottle_designs SET active = 0 WHERE bottle_id = ?1", [bottle_id])?;
+        if let Some(id) = id {
+            tx.execute("UPDATE bottle_designs SET active = 1 WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Delete a design. If the bottle was wearing it, it wears its most recently changed other design.
+    pub fn delete_design(&self, id: i64) -> DbResult<Option<CharmDesign>> {
+        let Some(d) = self.design(id)? else { return Ok(None) };
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM bottle_designs WHERE id = ?1", [id])?;
+        if d.active {
+            tx.execute(
+                "UPDATE bottle_designs SET active = 1 WHERE id =
+                   (SELECT id FROM bottle_designs WHERE bottle_id = ?1 ORDER BY updated_at DESC, id DESC LIMIT 1)",
+                [d.bottle_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(d))
+    }
+
+    // ── earned charms ────────────────────────────────────────────────────
+
+    pub fn user_charms(&self) -> DbResult<Vec<UserCharm>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT charm_id, unlocked_at, achievement, seen FROM user_charms ORDER BY unlocked_at, charm_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(UserCharm {
+                charm_id: r.get(0)?,
+                unlocked_at: r.get(1)?,
+                achievement: r.get(2)?,
+                seen: r.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Returns true if newly granted (a charm is only ever granted once).
+    pub fn grant_charm(&self, charm_id: &str, achievement: &str, at: i64) -> DbResult<bool> {
+        Ok(self.conn.execute(
+            "INSERT OR IGNORE INTO user_charms(charm_id, unlocked_at, achievement) VALUES (?1, ?2, ?3)",
+            params![charm_id, at, achievement],
+        )? > 0)
+    }
+
+    pub fn mark_charms_seen(&self, ids: &[String]) -> DbResult<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute("UPDATE user_charms SET seen = 1 WHERE charm_id = ?1", [id])?;
+        }
+        tx.commit()
     }
 
     // ── achievements ─────────────────────────────────────────────────────
@@ -537,6 +831,106 @@ mod tests {
         let d = &db.drinks_for_day("d").unwrap()[0];
         assert_eq!((d.amount_ml, d.bottle_id, d.bottle_ml), (250, None, 0));
         assert!(db.bottles().unwrap().is_empty());
+    }
+
+    fn charm(key: &str, anchor: &str, x: f32) -> CharmPlacement {
+        CharmPlacement {
+            key: key.into(),
+            charm_id: key.into(),
+            anchor_id: anchor.into(),
+            position: [x, 0.78, 0.2],
+            rotation: [0.0, 0.5, -0.1],
+            scale: 1.2,
+            swing: Some(0.5),
+        }
+    }
+
+    #[test]
+    fn charm_designs_roundtrip() {
+        let db = Db::in_memory().unwrap();
+        let b = db.create_bottle("Trail", &BottleSource::Sample("trail".into()), 750, 500, 0).unwrap();
+        assert_eq!(b.charms, None);
+        let set = CharmSet {
+            placements: vec![charm("droplet", "neck_anchor", 0.1), charm("berry", "custom_p1", -0.1)],
+            points: vec![HookPoint { id: "p1".into(), label: "Point 1".into(), at: [0.3, 0.5, 0.0] }],
+        };
+        let d1 = db.create_design(b.id, "Everyday", &set, true, 1).unwrap().unwrap();
+        assert!(d1.active);
+        assert_eq!(d1.set, set, "placements keep their order and every field");
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().charms, Some(set.clone()));
+        assert_eq!(db.bottles().unwrap()[0].charms, Some(set.clone()));
+
+        // A second active design takes over; only one is worn.
+        let d2 = db.create_design(b.id, "Weekend", &CharmSet::default(), true, 2).unwrap().unwrap();
+        let all = db.designs(b.id).unwrap();
+        assert_eq!(all.iter().filter(|d| d.active).count(), 1);
+        assert!(all.iter().find(|d| d.id == d2.id).unwrap().active);
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().charms, Some(CharmSet::default()));
+
+        // Update, rename, switch.
+        let mut less = set.clone();
+        less.placements.pop();
+        assert_eq!(db.update_design(d1.id, &less, 3).unwrap().unwrap().set, less);
+        assert_eq!(db.rename_design(d1.id, "Daily", 4).unwrap().unwrap().name, "Daily");
+        assert!(db.activate_design(b.id, Some(d1.id)).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().charms, Some(less.clone()));
+        assert!(db.activate_design(b.id, None).unwrap());
+        assert_eq!(db.bottle(b.id).unwrap().unwrap().charms, None);
+
+        // Another bottle's design can't be worn.
+        let other = db.create_bottle("B", &BottleSource::Sample("summit".into()), 500, 500, 5).unwrap();
+        assert!(!db.activate_design(other.id, Some(d1.id)).unwrap());
+        assert!(db.create_design(9999, "x", &set, true, 5).unwrap().is_none());
+
+        // Deleting the worn design wears the most recently changed other one.
+        db.activate_design(b.id, Some(d2.id)).unwrap();
+        db.delete_design(d2.id).unwrap();
+        assert_eq!(db.active_design(b.id).unwrap().unwrap().id, d1.id);
+
+        // Deleting the bottle deletes its designs and charms.
+        db.delete_bottle(b.id).unwrap();
+        assert!(db.designs(b.id).unwrap().is_empty());
+        let left: i64 =
+            db.conn.query_row("SELECT COUNT(*) FROM bottle_equipped_charms", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn charms_are_granted_once() {
+        let db = Db::in_memory().unwrap();
+        assert!(db.grant_charm("berry", "consistency", 5).unwrap());
+        assert!(!db.grant_charm("berry", "consistency", 9).unwrap());
+        let got = db.user_charms().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].unlocked_at, got[0].seen), (5, false), "the first grant stands");
+        db.mark_charms_seen(&["berry".into(), "nope".into()]).unwrap();
+        assert!(db.user_charms().unwrap()[0].seen);
+    }
+
+    #[test]
+    fn charm_sets_are_sanitised() {
+        let mut bad = charm("teddy", "neck_anchor", f32::NAN);
+        bad.key = "nan".into();
+        let mut big = charm("cloudy", "side_anchor", 0.0);
+        big.scale = 9.0;
+        let set = CharmSet {
+            placements: vec![
+                charm("droplet", "neck_anchor", 0.1),
+                charm("droplet", "lid_anchor", 0.2),
+                bad,
+                big,
+                charm("Bad id!", "neck_anchor", 0.0),
+            ],
+            points: (0..6)
+                .map(|i| HookPoint { id: format!("p{i}"), label: " P ".into(), at: [0.1, 0.2, 0.3] })
+                .collect(),
+        }
+        .sanitized();
+        let keys: Vec<_> = set.placements.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["droplet", "cloudy"]);
+        assert_eq!(set.placements[1].scale, 1.6);
+        assert_eq!(set.points.len(), crate::model::MAX_HOOK_POINTS);
+        assert_eq!(set.points[0].label, "P");
     }
 
     #[test]

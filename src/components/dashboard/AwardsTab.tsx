@@ -1,4 +1,5 @@
 import { motion } from "motion/react";
+import { CHARMS } from "../../charms/catalog";
 import { ACHIEVEMENTS } from "../../lib/achievements";
 import { fmtVolume } from "../../lib/format";
 import { useStore } from "../../lib/store";
@@ -42,6 +43,7 @@ export function AwardsTab() {
               </motion.div>
               <div className={`mt-1.5 text-[12px] leading-4 font-semibold ${on ? "" : "text-fg-3"}`}>{meta.title}</div>
               <div className="text-fg-3 mt-0.5 text-[10.5px] leading-[13px]">{meta.description}</div>
+              <CharmReward achievement={meta.id} earned={on} />
             </motion.div>
           );
         })}
@@ -53,6 +55,22 @@ export function AwardsTab() {
         <Stat label="Days tracked" value={String(snap.lifetime.daysTracked)} />
         <Stat label="Longest streak" value={`${snap.streak.longest} day${snap.streak.longest === 1 ? "" : "s"}`} />
       </section>
+    </div>
+  );
+}
+
+/** The charm an achievement earns, as a little keyring tag. */
+function CharmReward({ achievement, earned }: { achievement: string; earned: boolean }) {
+  const charm = CHARMS.find((c) => c.unlock.achievement === achievement);
+  if (!charm) return null;
+  return (
+    <div
+      className="mt-1.5 flex items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 text-[10px] font-medium"
+      style={{ background: "var(--surface-3)", color: earned ? "var(--text)" : "var(--text-3)" }}
+      title={earned ? `You earned the ${charm.name} charm` : `Earns the ${charm.name} charm`}
+    >
+      <img src={`/charms/${charm.id}.png`} alt="" className="h-4 w-4 object-contain" style={earned ? undefined : { filter: "grayscale(1)", opacity: 0.5 }} />
+      {charm.name}
     </div>
   );
 }

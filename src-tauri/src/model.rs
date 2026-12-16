@@ -136,6 +136,8 @@ pub struct Bottle {
     pub updated_at: i64,
     /// The shape measured from its 3D model (scans and imports), for 2D drawings.
     pub profile: Option<BottleProfile>,
+    /// The charm design it's wearing, if any.
+    pub charms: Option<CharmSet>,
 }
 
 /// A bottle's lathe profile in normalised units: `[radius, height]` points,
@@ -147,6 +149,112 @@ pub struct BottleProfile {
     /// The rotation that stood the model up when it was measured (quaternion x, y, z, w).
     #[serde(default)]
     pub orientation: Option<[f32; 4]>,
+}
+
+/// One charm hanging on a bottle. Positions are in the bottle's normalised
+/// space (base at 0, height 1), so they survive a rebuilt model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharmPlacement {
+    pub key: String,
+    pub charm_id: String,
+    pub anchor_id: String,
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swing: Option<f32>,
+}
+
+/// A hook point the user placed on the bottle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookPoint {
+    pub id: String,
+    pub label: String,
+    pub at: [f32; 3],
+}
+
+/// What a design puts on the bottle.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharmSet {
+    pub placements: Vec<CharmPlacement>,
+    pub points: Vec<HookPoint>,
+}
+
+pub const MAX_CHARMS: usize = 6;
+pub const MAX_HOOK_POINTS: usize = 4;
+
+fn is_slug(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+fn finite_in(v: &[f32], lim: f32) -> bool {
+    v.iter().all(|x| x.is_finite() && x.abs() <= lim)
+}
+
+impl CharmSet {
+    /// Drop anything malformed (bad ids, non-finite numbers, duplicates, too many) and clamp sizes.
+    pub fn sanitized(self) -> Self {
+        let mut points: Vec<HookPoint> = Vec::new();
+        for mut p in self.points {
+            if !is_slug(&p.id) || !finite_in(&p.at, 2.0) || points.iter().any(|q| q.id == p.id) {
+                continue;
+            }
+            p.label = p.label.trim().chars().take(40).collect();
+            points.push(p);
+            if points.len() == MAX_HOOK_POINTS {
+                break;
+            }
+        }
+        let mut placements: Vec<CharmPlacement> = Vec::new();
+        for mut c in self.placements {
+            let ok = is_slug(&c.key)
+                && is_slug(&c.charm_id)
+                && is_slug(&c.anchor_id)
+                && finite_in(&c.position, 2.0)
+                && finite_in(&c.rotation, 7.0)
+                && c.scale.is_finite()
+                && !placements.iter().any(|q| q.key == c.key || q.charm_id == c.charm_id);
+            if !ok {
+                continue;
+            }
+            c.scale = c.scale.clamp(0.6, 1.6);
+            c.swing = c.swing.filter(|s| s.is_finite()).map(|s| s.clamp(0.0, 1.5));
+            placements.push(c);
+            if placements.len() == MAX_CHARMS {
+                break;
+            }
+        }
+        Self { placements, points }
+    }
+}
+
+/// A charm the user has earned.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserCharm {
+    pub charm_id: String,
+    pub unlocked_at: i64,
+    /// The achievement that earned it.
+    pub achievement: String,
+    /// False until the user has seen it in Bottle Studio ("New").
+    pub seen: bool,
+}
+
+/// A saved charm design for a bottle. A bottle wears at most one (`active`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharmDesign {
+    pub id: i64,
+    pub bottle_id: i64,
+    pub name: String,
+    pub active: bool,
+    #[serde(flatten)]
+    pub set: CharmSet,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 impl BottleProfile {
@@ -245,6 +353,8 @@ pub struct Snapshot {
     pub suggested_ml: u32,
     pub widget_hidden: bool,
     pub bottles: Vec<Bottle>,
+    /// Charms the user has earned.
+    pub charms: Vec<UserCharm>,
     /// Drinks are taken from this bottle unless logged as "not from my bottle".
     pub active_bottle_id: Option<i64>,
     pub platform: &'static str,
@@ -269,6 +379,8 @@ pub struct LoggedPayload {
     /// True only on the log that crossed the goal.
     pub goal_reached: bool,
     pub unlocked: Vec<String>,
+    /// Charms this drink earned (through `unlocked`).
+    pub charms: Vec<String>,
     pub streak: Streak,
 }
 

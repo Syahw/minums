@@ -19,7 +19,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ5RkQyQjk5OUQ0QzNCMkIKUldRck8weWRtU3Y5U1pGQ045cXVOT1lTTzFGek9CU044cUNsOGNHREwvamhBSUpoZVlpR3l3ZnYK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFBODhEQTk0MDc2M0RCODAKUldTQTIyTUhsTnFJcXNQSE5tMlZJWjQrQ1JBS2VCeXdGZzJyaWFUdkhIMGFSMUJlWm1iL2NvNm0K",
       "endpoints": ["https://github.com/Syahw/minums/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

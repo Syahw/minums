@@ -2,7 +2,7 @@
 // shortcuts to reach every island state without waiting for timers.
 import { getState, setState } from "../lib/store";
 
-type Helpers = { update: () => void; remind: () => void; summary: () => void; seedWeek: () => void; reset: () => void };
+type Helpers = { update: () => void; remind: () => void; summary: () => void; seedWeek: () => void; seedHistory: (days?: number) => void; reset: () => void };
 const helpers = () => (window as unknown as { minums: Helpers }).minums;
 
 export function DevBar() {
@@ -16,6 +16,7 @@ export function DevBar() {
       <button className={btn} onClick={() => setState({ mode: "compact" })}>Collapse</button>
       <button className={btn} onClick={() => helpers().update()}>Update</button>
       <button className={btn} onClick={() => helpers().seedWeek()}>Seed week</button>
+      <button className={btn} onClick={() => helpers().seedHistory(90)}>Seed 90 days</button>
       <button
         className={btn}
         onClick={() => {

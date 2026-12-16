@@ -23,6 +23,7 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 | `model.rs` | Serde types shared with the UI (camelCase JSON) |
 | `hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
 | `scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
+| `insights.rs` | Hydration Insights, pure: period summaries (week, month, 3/6/12 months), day detail, hour-of-day distribution and rules-based observations ("Your Hydration Patterns"), only from enough data. Shared counting rules: averages per tracked day; rates over days since the first drink; today counts once logged (goal rate: once met) |
 | `messages.rs` | Context-aware copy with a no-repeat rotation |
 | `db.rs` | Schema migrations (`PRAGMA user_version`, now v5), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, key/value store |
 | `core.rs` | Business operations plus the heartbeat (`Core::tick`); no Tauri |

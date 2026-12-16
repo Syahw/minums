@@ -348,6 +348,42 @@ impl Db {
         rows.collect()
     }
 
+    /// Per-day totals for hydration days in `[from, to]` (keys, inclusive), oldest first.
+    pub fn day_stats_between(&self, from: &str, to: &str, default_goal: u32) -> DbResult<Vec<DayStat>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT d.day, SUM(d.amount_ml), COUNT(*), COALESCE(g.goal_ml, ?3)
+             FROM drinks d LEFT JOIN days g ON g.day = d.day
+             WHERE d.day BETWEEN ?1 AND ?2
+             GROUP BY d.day ORDER BY d.day ASC",
+        )?;
+        let rows = stmt.query_map(params![from, to, default_goal], |r| {
+            let total: u32 = r.get(1)?;
+            let goal: u32 = r.get(3)?;
+            Ok(DayStat {
+                day: r.get(0)?,
+                total_ml: total,
+                drinks: r.get(2)?,
+                goal_ml: goal,
+                met: total >= goal,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// `(day, logged_at, amount_ml)` for drinks whose hydration day is in `[from, to]`.
+    pub fn drink_times_between(&self, from: &str, to: &str) -> DbResult<Vec<(String, i64, u32)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT day, logged_at, amount_ml FROM drinks WHERE day BETWEEN ?1 AND ?2 ORDER BY logged_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
+    /// The first hydration day with a drink.
+    pub fn first_day(&self) -> DbResult<Option<String>> {
+        self.conn.query_row("SELECT MIN(day) FROM drinks", [], |r| r.get(0))
+    }
+
     pub fn lifetime(&self) -> DbResult<Lifetime> {
         self.conn.query_row(
             "SELECT COALESCE(SUM(amount_ml), 0), COUNT(*), COUNT(DISTINCT day) FROM drinks",

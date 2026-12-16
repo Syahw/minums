@@ -6,7 +6,7 @@ import type { Backend } from "./backend";
 import type { DailySummary, LoggedPayload, ReminderPayload, Snapshot, UpdateEvent, UpdateInfo } from "./types";
 
 export type Mode = "compact" | "quick" | "reminder" | "logged" | "summary" | "dashboard";
-export type Tab = "today" | "awards" | "settings";
+export type Tab = "today" | "insights" | "awards" | "settings";
 
 export interface Toast {
   id: number;

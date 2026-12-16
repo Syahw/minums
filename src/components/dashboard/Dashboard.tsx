@@ -7,12 +7,14 @@ import { Droplet } from "../ui/Droplet";
 import { BottleIcon, ChevronUp, EyeOffIcon } from "../ui/Icons";
 import { Medal } from "../ui/Medal";
 import { Segmented } from "../ui/Controls";
+import { InsightsTab } from "../insights/InsightsTab";
 import { AwardsTab } from "./AwardsTab";
 import { SettingsTab } from "./SettingsTab";
 import { TodayTab } from "./TodayTab";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "today", label: "Today" },
+  { value: "insights", label: "Insights" },
   { value: "awards", label: "Awards" },
   { value: "settings", label: "Settings" },
 ];
@@ -87,6 +89,7 @@ export function Dashboard() {
             transition={{ duration: 0.16 }}
           >
             {tab === "today" && <TodayTab />}
+            {tab === "insights" && <InsightsTab />}
             {tab === "awards" && <AwardsTab />}
             {tab === "settings" && <SettingsTab />}
           </motion.div>

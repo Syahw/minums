@@ -102,6 +102,27 @@ pub async fn get_summary(app: AppHandle, day: Option<String>) -> Res<DailySummar
     Ok(core.summary_for(&day, now))
 }
 
+// ── Insights ──────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn insights_overview(app: AppHandle) -> Res<crate::insights::Overview> {
+    Ok(lock(&app.state::<AppState>().core).insights_overview(Local::now()))
+}
+
+#[tauri::command]
+pub async fn insights_period(
+    app: AppHandle,
+    period: crate::insights::Period,
+    anchor: Option<String>,
+) -> Res<crate::insights::PeriodReport> {
+    Ok(lock(&app.state::<AppState>().core).insights_period(period, anchor.as_deref(), Local::now()))
+}
+
+#[tauri::command]
+pub async fn insights_day(app: AppHandle, day: Option<String>) -> Res<crate::insights::DayReport> {
+    Ok(lock(&app.state::<AppState>().core).insights_day(day.as_deref(), Local::now()))
+}
+
 #[tauri::command]
 pub async fn quit_app(app: AppHandle) -> Res<()> {
     actions::quit(&app);

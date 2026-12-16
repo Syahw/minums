@@ -2,11 +2,14 @@
 //! It knows nothing about windows or Tauri, so it is tested end-to-end
 //! against an in-memory database.
 
-use chrono::{DateTime, Duration, Local};
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 
 use crate::charms;
 use crate::db::{BottleSource, Db, DbResult};
 use crate::hydration::{self, AchievementInput, day_key, day_of};
+use crate::insights;
 use crate::messages::{Context, MessagePicker};
 use crate::model::*;
 use crate::scheduler::{self, Gate, SchedState, TickAction};
@@ -181,6 +184,97 @@ impl Core {
             current_streak: streak.current,
             longest_streak: streak.longest,
             is_today: day == self.today_key(now),
+        }
+    }
+
+    // ── insights ─────────────────────────────────────────────────────────
+
+    fn insight_totals(&self, from: NaiveDate, to: NaiveDate) -> HashMap<NaiveDate, insights::DayTotal> {
+        let stats = if from == NaiveDate::MIN {
+            self.db.day_stats(self.settings.daily_goal_ml)
+        } else {
+            self.db.day_stats_between(&day_key(from), &day_key(to), self.settings.daily_goal_ml)
+        };
+        stats
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|s| {
+                let d = hydration::parse_day(&s.day)?;
+                Some((d, insights::DayTotal { ml: s.total_ml, drinks: s.drinks, goal: s.goal_ml }))
+            })
+            .collect()
+    }
+
+    fn insight_drinks(&self, from: NaiveDate, to: NaiveDate) -> Vec<insights::DrinkAt> {
+        self.db
+            .drink_times_between(&day_key(from), &day_key(to))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(day, at, ml)| {
+                Some(insights::DrinkAt {
+                    at: Local.timestamp_millis_opt(at).single()?,
+                    day: hydration::parse_day(&day)?,
+                    ml,
+                })
+            })
+            .collect()
+    }
+
+    fn first_day(&self) -> Option<NaiveDate> {
+        self.db.first_day().ok().flatten().and_then(|d| hydration::parse_day(&d))
+    }
+
+    /// A week, month or longer stretch around `anchor` (default: today).
+    pub fn insights_period(
+        &self,
+        period: insights::Period,
+        anchor: Option<&str>,
+        now: DateTime<Local>,
+    ) -> insights::PeriodReport {
+        let today = day_of(now, self.settings.day_start_hour);
+        let anchor = anchor.and_then(hydration::parse_day).unwrap_or(today);
+        let (start, end) = insights::period_range(period, anchor);
+        // A month back covers the month view's comparison; three weeks the week view's.
+        let totals = self.insight_totals(start - chrono::Months::new(1), end);
+        let drinks = match period {
+            insights::Period::Week => self.insight_drinks(start - Duration::days(21), end),
+            insights::Period::Month => self.insight_drinks(start, end),
+            _ => Vec::new(),
+        };
+        let ctx = self.insight_ctx(today, &totals);
+        insights::period_report(&ctx, period, anchor, &drinks)
+    }
+
+    /// One day in detail (default: today).
+    pub fn insights_day(&self, day: Option<&str>, now: DateTime<Local>) -> insights::DayReport {
+        let today = day_of(now, self.settings.day_start_hour);
+        let day = day.and_then(hydration::parse_day).filter(|d| *d <= today).unwrap_or(today);
+        let totals = self.insight_totals(day, day);
+        let drinks = self.insight_drinks(day, day);
+        insights::day_report(&self.insight_ctx(today, &totals), day, &drinks)
+    }
+
+    /// All-time numbers and "Your Hydration Patterns".
+    pub fn insights_overview(&self, now: DateTime<Local>) -> insights::Overview {
+        let today = day_of(now, self.settings.day_start_hour);
+        let totals = self.insight_totals(NaiveDate::MIN, today);
+        let stats = self.db.day_stats(self.settings.daily_goal_ml).unwrap_or_default();
+        let streak = hydration::compute_streak(&stats, today);
+        let recent = self.insight_drinks(today - Duration::days(2 * insights::PATTERN_WINDOW - 1), today);
+        insights::overview(&self.insight_ctx(today, &totals), (streak.current, streak.longest), &recent)
+    }
+
+    fn insight_ctx<'a>(
+        &self,
+        today: NaiveDate,
+        totals: &'a HashMap<NaiveDate, insights::DayTotal>,
+    ) -> insights::Context<'a> {
+        insights::Context {
+            today,
+            first: self.first_day(),
+            day_start_hour: self.settings.day_start_hour,
+            default_goal: self.settings.daily_goal_ml,
+            totals,
         }
     }
 
@@ -619,6 +713,46 @@ mod tests {
         assert_eq!(fmt_ml(750), "750");
         assert_eq!(fmt_ml(2000), "2,000");
         assert_eq!(fmt_ml(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn insights_agree_with_the_snapshot() {
+        let mut c = core(at(2, 8, 0));
+        let mut s = c.settings.clone();
+        s.day_start_hour = 4;
+        c.update_settings(s, at(2, 8, 0)).unwrap();
+        c.log_drink(2100, "water", at(2, 9, 0)).unwrap();
+        c.log_drink(500, "water", at(3, 9, 0)).unwrap();
+        c.log_drink(300, "water", at(3, 15, 0)).unwrap();
+        // 01:30 on the 4th still belongs to the 3rd.
+        c.log_drink(200, "water", at(4, 1, 30)).unwrap();
+        c.log_drink(400, "water", at(4, 10, 0)).unwrap();
+        let now = at(4, 12, 0);
+
+        let day = c.insights_day(Some("2026-03-03"), now);
+        assert_eq!((day.total_ml, day.drinks), (1000, 3));
+        // 15:00 → 01:30, across midnight but within the same hydration day.
+        assert_eq!(day.longest_gap.unwrap().minutes, 10 * 60 + 30);
+        assert_eq!(day.last_at, Some(at(4, 1, 30).timestamp_millis()));
+        // A future day falls back to today.
+        assert_eq!(c.insights_day(Some("2030-01-01"), now).day, "2026-03-04");
+
+        let week = c.insights_period(insights::Period::Week, None, now);
+        let snap = c.snapshot(now);
+        for p in &week.days {
+            if let Some(s) = snap.week.iter().find(|s| s.day == p.day) {
+                assert_eq!((p.total_ml, p.met), (s.total_ml, s.met), "{}", p.day);
+            }
+        }
+        assert_eq!(week.summary.tracked_days, 3);
+        assert_eq!(week.summary.goal_days, 1);
+
+        let o = c.insights_overview(now);
+        assert_eq!(o.total_ml, snap.lifetime.total_ml);
+        assert_eq!(o.summary.tracked_days, snap.lifetime.days_tracked);
+        assert_eq!(o.drinks, snap.lifetime.drinks);
+        assert_eq!((o.current_streak, o.longest_streak), (snap.streak.current, snap.streak.longest));
+        assert_eq!(o.first_day.as_deref(), Some("2026-03-02"));
     }
 
     #[test]

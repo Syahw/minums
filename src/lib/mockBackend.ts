@@ -6,6 +6,7 @@
 import { activateDesign, deleteDesign, duplicateDesign, forgetBottle, listDesigns, renameDesign, saveDesign, wornSet } from "../charms/designBook";
 import { CHARMS } from "../charms/catalog";
 import { ACHIEVEMENTS } from "./achievements";
+import { mockDay, mockOverview, mockPeriod } from "./mockInsights";
 import type { Backend, BackendEvents } from "./backend";
 import type {
   Bottle,
@@ -163,6 +164,18 @@ export function createMockBackend(): Backend {
       by.set(d.day, s);
     }
     return [...by.values()].sort((a, b) => a.day.localeCompare(b.day));
+  };
+
+  const insightInput = () => {
+    const k = streak();
+    return {
+      drinks: st.drinks,
+      goals: st.goals,
+      defaultGoal: st.settings.dailyGoalMl,
+      dayStartHour: st.settings.dayStartHour,
+      today: today(),
+      streak: [k.current, k.longest] as [number, number],
+    };
   };
 
   const streak = (): Streak => {
@@ -544,6 +557,9 @@ export function createMockBackend(): Backend {
     hideIsland: async () => {},
     resetIslandPosition: async () => {},
     getSummary: async (day) => summary(day),
+    insightsOverview: async () => mockOverview(insightInput()),
+    insightsPeriod: async (period, anchor) => mockPeriod(insightInput(), period, anchor),
+    insightsDay: async (day) => mockDay(insightInput(), day),
     quit: async () => {},
     async checkForUpdate() {
       await new Promise((r) => setTimeout(r, 700));
@@ -588,6 +604,27 @@ export function createMockBackend(): Backend {
         amounts.forEach((a, j) =>
           st.drinks.push({ id: st.nextId++, amountMl: a, drinkType: "water", loggedAt: new Date(y, m - 1, d, 9 + j * 2).getTime(), day, bottleId: null, bottleMl: 0 }),
         );
+      }
+      save();
+      emit();
+    },
+    /** `days` of varied, realistic history before today (for Insights previews). */
+    seedHistory(days = 60) {
+      const t = today();
+      let seed = 11;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let i = days; i >= 1; i--) {
+        const day = shiftDay(t, -i);
+        const [y, m, d] = day.split("-").map(Number);
+        const weekend = [0, 6].includes(new Date(y, m - 1, d).getDay());
+        if (rnd() < (weekend ? 0.35 : 0.08)) continue; // a day off now and then
+        // Mornings get steadier over time; afternoons have the long gaps.
+        const slots = [8 + rnd() * 1.2, 10 + rnd(), 11.2 + rnd() * 0.6, 13 + rnd(), 17 + rnd() * 1.5, 20 + rnd() * 1.5];
+        for (const h of slots) {
+          if (rnd() < 0.12) continue;
+          const at = new Date(y, m - 1, d, Math.floor(h), Math.floor((h % 1) * 60)).getTime();
+          st.drinks.push({ id: st.nextId++, amountMl: [250, 300, 350, 400][Math.floor(rnd() * 4)], drinkType: "water", loggedAt: at, day, bottleId: null, bottleMl: 0 });
+        }
       }
       save();
       emit();

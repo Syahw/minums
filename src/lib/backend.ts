@@ -5,10 +5,14 @@ import type {
   CharmDesign,
   CharmSet,
   DailySummary,
+  DayReport,
+  InsightOverview,
+  InsightPeriod,
   IslandHit,
   IslandLayout,
   NewBottle,
   LoggedPayload,
+  PeriodReport,
   ReminderPayload,
   Settings,
   Snapshot,
@@ -88,6 +92,12 @@ export interface Backend {
   activateCharmDesign(bottleId: number, id: number | null): Promise<void>;
   /** Clear the "New" badge on newly earned charms. */
   markCharmsSeen(ids: string[]): Promise<void>;
+  /** All-time numbers and "Your Hydration Patterns". */
+  insightsOverview(): Promise<InsightOverview>;
+  /** A week, month or longer stretch containing `anchor` (default today). */
+  insightsPeriod(period: InsightPeriod, anchor?: string): Promise<PeriodReport>;
+  /** One day in detail (default today). */
+  insightsDay(day?: string): Promise<DayReport>;
   startDragging(): Promise<void>;
   subscribe(handlers: BackendEvents): Promise<() => void>;
 }
@@ -145,6 +155,9 @@ async function createTauriBackend(): Promise<Backend> {
     deleteCharmDesign: (id) => invoke("charm_design_delete", { id }),
     activateCharmDesign: (bottleId, id) => invoke("charm_design_activate", { bottleId, id }),
     markCharmsSeen: (ids) => invoke("charms_mark_seen", { ids }),
+    insightsOverview: () => invoke("insights_overview"),
+    insightsPeriod: (period, anchor) => invoke("insights_period", { period, anchor: anchor ?? null }),
+    insightsDay: (day) => invoke("insights_day", { day: day ?? null }),
     startDragging: () => getCurrentWindow().startDragging(),
     async subscribe(h) {
       const offs = await Promise.all([

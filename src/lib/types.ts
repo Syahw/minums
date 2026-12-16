@@ -241,3 +241,101 @@ export interface IslandHit {
   w: number;
   h: number;
 }
+
+// ── Hydration insights (mirrors src-tauri/src/insights.rs) ──────────────
+
+export type InsightPeriod = "week" | "month" | "quarter" | "half" | "year";
+export type InsightTone = "positive" | "info" | "nudge";
+export type DayState = "untracked" | "past" | "today" | "future";
+
+export interface Insight {
+  id: string;
+  tone: InsightTone;
+  text: string;
+}
+
+export interface DayPoint {
+  day: string;
+  totalMl: number;
+  goalMl: number;
+  drinks: number;
+  met: boolean;
+  state: DayState;
+}
+
+export interface InsightSummary {
+  totalMl: number;
+  drinks: number;
+  /** Past days since the first drink, plus today once something is logged. */
+  countedDays: number;
+  trackedDays: number;
+  goalDays: number;
+  /** Per tracked day. */
+  avgMl: number | null;
+  /** 0..1 */
+  goalRate: number | null;
+  /** Tracked ÷ counted days, 0..1. */
+  consistency: number | null;
+  best: { day: string; totalMl: number } | null;
+  lowest: { day: string; totalMl: number } | null;
+}
+
+export interface HourStat {
+  hour: number;
+  ml: number;
+  drinks: number;
+  days: number;
+}
+
+export interface InsightBucket {
+  start: string;
+  end: string;
+  summary: InsightSummary;
+}
+
+export interface PeriodReport {
+  period: InsightPeriod;
+  start: string;
+  end: string;
+  today: string;
+  prev: string | null;
+  next: string | null;
+  days: DayPoint[];
+  buckets: InsightBucket[];
+  summary: InsightSummary;
+  /** Starts at the day-start hour. */
+  hours: HourStat[];
+  insights: Insight[];
+  empty: boolean;
+}
+
+export interface DayReport {
+  day: string;
+  today: string;
+  state: DayState;
+  totalMl: number;
+  goalMl: number;
+  drinks: number;
+  met: boolean;
+  firstAt: number | null;
+  lastAt: number | null;
+  longestGap: { from: number; to: number; minutes: number } | null;
+  hours: HourStat[];
+  /** [loggedAt, ml] */
+  points: [number, number][];
+  prev: string | null;
+  next: string | null;
+}
+
+export interface InsightOverview {
+  empty: boolean;
+  firstDay: string | null;
+  totalMl: number;
+  drinks: number;
+  summary: InsightSummary;
+  currentStreak: number;
+  longestStreak: number;
+  steadyPart: "morning" | "afternoon" | "evening" | "night" | null;
+  patterns: Insight[];
+  daysUntilPatterns: number;
+}

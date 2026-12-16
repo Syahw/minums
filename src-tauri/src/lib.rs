@@ -3,6 +3,7 @@
 //! Module map:
 //! - `model`      — serialisable types shared with the UI
 //! - `hydration`  — pure domain logic (days, streaks, achievements)
+//! - `insights`   — pure period summaries, patterns and observations
 //! - `scheduler`  — pure reminder state machine
 //! - `messages`   — rotating, context-aware reminder copy
 //! - `db`         — SQLite persistence
@@ -32,6 +33,7 @@ mod core;
 mod db;
 mod hydration;
 mod idle;
+mod insights;
 mod messages;
 mod model;
 mod recon;
@@ -97,6 +99,9 @@ pub fn run() {
             commands::hide_island,
             commands::reset_island_position,
             commands::get_summary,
+            commands::insights_overview,
+            commands::insights_period,
+            commands::insights_day,
             commands::quit_app,
             commands::check_for_update,
             commands::install_update,

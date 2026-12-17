@@ -184,30 +184,33 @@ export const STUDIO_MODES: StudioMode[] = [
   },
 ];
 
+export type CharmCategory = "streak" | "challenge" | "seasonal" | "free";
+
 export interface CharmItem {
   id: string;
   name: string;
   rarity: "Common" | "Rare" | "Epic" | "Legendary" | "Free";
+  category: CharmCategory;
   rule: string;
   image: string;
 }
 
 export const CHARM_SHOWCASE: CharmItem[] = [
-  { id: "droplet", name: "Droplet", rarity: "Common", rule: "First daily goal", image: "/images/charms/droplet.png" },
-  { id: "berry", name: "Berry", rarity: "Common", rule: "3-day streak", image: "/images/charms/berry.png" },
-  { id: "cloudy", name: "Cloudy", rarity: "Rare", rule: "7-day streak", image: "/images/charms/cloudy.png" },
-  { id: "moonlight", name: "Moonlight", rarity: "Epic", rule: "14-day streak", image: "/images/charms/moonlight.png" },
-  { id: "teddy", name: "Teddy", rarity: "Legendary", rule: "30-day streak", image: "/images/charms/teddy.png" },
-  { id: "little_sun", name: "Little Sun", rarity: "Rare", rule: "10 daily quests", image: "/images/charms/little_sun.png" },
-  { id: "frog", name: "Frog", rarity: "Rare", rule: "Weekly challenge", image: "/images/charms/frog.png" },
-  { id: "starry", name: "Starry", rarity: "Epic", rule: "Monthly challenge", image: "/images/charms/starry.png" },
-  { id: "penguin", name: "Penguin", rarity: "Epic", rule: "Winter Sips", image: "/images/charms/penguin.png" },
-  { id: "cocoa", name: "Cocoa", rarity: "Rare", rule: "Winter Sips", image: "/images/charms/cocoa.png" },
-  { id: "rainbow", name: "Rainbow", rarity: "Legendary", rule: "Sky Friends set", image: "/images/charms/rainbow.png" },
-  { id: "bow", name: "Satin Bow", rarity: "Free", rule: "Included accessory", image: "/images/charms/bow.png" },
-  { id: "tassel", name: "Tassel", rarity: "Free", rule: "Included accessory", image: "/images/charms/tassel.png" },
-  { id: "carabiner", name: "Carabiner", rarity: "Free", rule: "Included accessory", image: "/images/charms/carabiner.png" },
-  { id: "beads", name: "Bead Strand", rarity: "Free", rule: "Included accessory", image: "/images/charms/beads.png" },
+  { id: "droplet", name: "Droplet", rarity: "Common", category: "streak", rule: "First daily goal", image: "/images/charms/droplet.png" },
+  { id: "berry", name: "Berry", rarity: "Common", category: "streak", rule: "3-day streak", image: "/images/charms/berry.png" },
+  { id: "cloudy", name: "Cloudy", rarity: "Rare", category: "streak", rule: "7-day streak", image: "/images/charms/cloudy.png" },
+  { id: "moonlight", name: "Moonlight", rarity: "Epic", category: "streak", rule: "14-day streak", image: "/images/charms/moonlight.png" },
+  { id: "teddy", name: "Teddy", rarity: "Legendary", category: "streak", rule: "30-day streak", image: "/images/charms/teddy.png" },
+  { id: "little_sun", name: "Little Sun", rarity: "Rare", category: "challenge", rule: "10 daily quests", image: "/images/charms/little_sun.png" },
+  { id: "frog", name: "Frog", rarity: "Rare", category: "challenge", rule: "Weekly challenge", image: "/images/charms/frog.png" },
+  { id: "starry", name: "Starry", rarity: "Epic", category: "challenge", rule: "Monthly challenge", image: "/images/charms/starry.png" },
+  { id: "rainbow", name: "Rainbow", rarity: "Legendary", category: "challenge", rule: "Sky Friends set", image: "/images/charms/rainbow.png" },
+  { id: "penguin", name: "Penguin", rarity: "Epic", category: "seasonal", rule: "Winter Sips", image: "/images/charms/penguin.png" },
+  { id: "cocoa", name: "Cocoa", rarity: "Rare", category: "seasonal", rule: "Winter Sips", image: "/images/charms/cocoa.png" },
+  { id: "bow", name: "Satin Bow", rarity: "Free", category: "free", rule: "Included accessory", image: "/images/charms/bow.png" },
+  { id: "tassel", name: "Tassel", rarity: "Free", category: "free", rule: "Included accessory", image: "/images/charms/tassel.png" },
+  { id: "carabiner", name: "Carabiner", rarity: "Free", category: "free", rule: "Included accessory", image: "/images/charms/carabiner.png" },
+  { id: "beads", name: "Bead Strand", rarity: "Free", category: "free", rule: "Included accessory", image: "/images/charms/beads.png" },
 ];
 
 export interface FaqItem {

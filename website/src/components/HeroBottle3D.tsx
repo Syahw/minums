@@ -13,6 +13,8 @@ export interface HeroBottle3DProps {
   showStickers: boolean;
   charms: HeroCharmId[];
   peekWater: boolean;
+  /** 0..1 water fill ratio shown inside translucent/peek bottles. */
+  waterFill?: number;
 }
 
 type Pt = [number, number];
@@ -33,9 +35,7 @@ interface BottleSpec {
   stickerY: number;
   stickerH: number;
   stickerR: number;
-  waterBase: number;
-  waterTop: number;
-  waterR: number;
+  cavity: { wall: number; base: number; top: number };
   defaultClear: boolean;
   segments: { kind: "body" | "trim" | "lid" | "spout" | "wood"; points: Pt[] }[];
   loopHandle?: boolean;
@@ -44,14 +44,12 @@ interface BottleSpec {
 const SPECS: Record<HeroBottleId, BottleSpec> = {
   summit: {
     heightCm: 29,
-    ringY: 24.45,
-    ringR: 3.16,
+    ringY: 24.55,
+    ringR: 3.12,
     stickerY: 11.4,
     stickerH: 14.5,
     stickerR: 4.24,
-    waterBase: 1.2,
-    waterTop: 22.8,
-    waterR: 3.62,
+    cavity: { wall: 0.42, base: 1.0, top: 23.6 },
     defaultClear: false,
     loopHandle: true,
     segments: [
@@ -95,14 +93,12 @@ const SPECS: Record<HeroBottleId, BottleSpec> = {
   },
   trail: {
     heightCm: 25.8,
-    ringY: 20.9,
-    ringR: 2.38,
+    ringY: 20.85,
+    ringR: 2.33,
     stickerY: 10.8,
     stickerH: 12.2,
     stickerR: 3.63,
-    waterBase: 0.6,
-    waterTop: 19.6,
-    waterR: 3.16,
+    cavity: { wall: 0.18, base: 0.42, top: 20.3 },
     defaultClear: true,
     segments: [
       {
@@ -143,14 +139,12 @@ const SPECS: Record<HeroBottleId, BottleSpec> = {
   },
   carafe: {
     heightCm: 19.1,
-    ringY: 15.5,
-    ringR: 1.66,
+    ringY: 15.2,
+    ringR: 1.62,
     stickerY: 6.1,
     stickerH: 7.4,
     stickerR: 3.64,
-    waterBase: 0.65,
-    waterTop: 13.2,
-    waterR: 3.18,
+    cavity: { wall: 0.2, base: 0.48, top: 14.8 },
     defaultClear: true,
     segments: [
       {
@@ -181,6 +175,81 @@ const SPECS: Record<HeroBottleId, BottleSpec> = {
     ],
   },
 };
+
+function buildInsetCavity(normProfile: Pt[], wall: number, base: number, topY: number): Pt[] {
+  const out: Pt[] = [[0, base]];
+  const steps = 36;
+  for (let i = 0; i <= steps; i++) {
+    const y = base + (topY - base) * (i / steps);
+    const r = Math.max(0.012, profileRadiusAt(normProfile, y) - wall);
+    out.push([r, y]);
+  }
+  out.push([0, topY]);
+  return out;
+}
+
+function fresnelGlsl(edgeAlpha: number, power: number, glow: number): string {
+  return /* glsl */ `
+    float mFr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), ${power.toFixed(2)});
+    gl_FragColor = vec4(outgoingLight + mFr * ${glow.toFixed(3)}, mix(diffuseColor.a, ${edgeAlpha.toFixed(3)}, mFr));`;
+}
+
+const WATER_WAVES_GLSL = /* glsl */ `
+uniform float uTime;
+uniform float uAmp;
+uniform vec2 uTilt;
+uniform float uRadius;
+float mWave(vec2 p, float rim) {
+  float w = sin(p.x * 58.0 + uTime * 2.4) * 0.52
+          + sin(p.y * 46.0 - uTime * 1.95) * 0.34
+          + sin((p.x + p.y) * 82.0 + uTime * 3.15) * 0.22;
+  return w * uAmp * rim;
+}
+`;
+
+function profileRadiusAt(pts: Pt[], y: number): number {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [r0, y0] = pts[i];
+    const [r1, y1] = pts[i + 1];
+    if ((y >= y0 && y <= y1) || (y >= y1 && y <= y0)) {
+      const span = y1 - y0;
+      if (Math.abs(span) < 1e-6) return Math.max(r0, r1);
+      const t = (y - y0) / span;
+      return r0 + (r1 - r0) * t;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Computes the outward tilt (radians) a charm attached at `(ringR, ringY)`
+ * needs so its lower pendant rests naturally against the bottle's shoulder
+ * while its top jump ring stays locked onto the neck cord.
+ */
+function computeClearanceTilt(
+  pts: Pt[],
+  ringR: number,
+  ringY: number,
+  charmLength: number,
+  charmDepth: number
+): number {
+  for (let deg = 0; deg <= 68; deg += 1.5) {
+    const a = (deg * Math.PI) / 180;
+    let clear = true;
+    for (let u = 0.28; u <= 1.001; u += 0.12) {
+      const d = charmLength * u;
+      const r = ringR + Math.sin(a) * d;
+      const y = ringY - Math.cos(a) * d;
+      if (y < 0 || y > 1) continue;
+      if (r < profileRadiusAt(pts, y) + charmDepth) {
+        clear = false;
+        break;
+      }
+    }
+    if (clear) return a;
+  }
+  return (68 * Math.PI) / 180;
+}
 
 function makeStickerTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -262,19 +331,19 @@ function makeStickerTexture(): THREE.CanvasTexture {
 function buildCharmMesh(id: HeroCharmId): THREE.Group {
   const group = new THREE.Group();
 
-  // Silver jump ring + clasp
+  // Silver jump ring (interlocks directly around the neck cord at y = 0) + clasp link
   const silver = new THREE.MeshStandardMaterial({
     color: "#e6edf5",
     metalness: 0.88,
     roughness: 0.2,
   });
-  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0045, 10, 24), silver);
-  loop.position.y = -0.015;
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0042, 10, 24), silver);
+  loop.rotation.y = Math.PI / 2;
+  loop.position.y = -0.006;
   group.add(loop);
 
-  const link = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0038, 8, 18), silver);
-  link.rotation.y = Math.PI / 2;
-  link.position.y = -0.042;
+  const link = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0036, 8, 18), silver);
+  link.position.y = -0.032;
   group.add(link);
 
   const addEyes = (parent: THREE.Object3D, y: number, z: number, spread: number) => {
@@ -392,14 +461,16 @@ export function HeroBottle3D({
   showStickers,
   charms,
   peekWater,
+  waterFill = 0.6,
 }: HeroBottle3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
-  const propsRef = useRef({ bottleId, color, finish, showStickers, charms, peekWater });
-  propsRef.current = { bottleId, color, finish, showStickers, charms, peekWater };
+  const propsRef = useRef({ bottleId, color, finish, showStickers, charms, peekWater, waterFill });
+  propsRef.current = { bottleId, color, finish, showStickers, charms, peekWater, waterFill };
 
   const rebuildRef = useRef<(() => void) | null>(null);
+  const pulseImpulseRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -417,6 +488,7 @@ export function HeroBottle3D({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
+    renderer.localClippingEnabled = true;
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
@@ -466,8 +538,35 @@ export function HeroBottle3D({
 
     const stickerTex = makeStickerTexture();
     let bottleGroup: THREE.Group | null = null;
-    let waterCap: THREE.Mesh | null = null;
     let charmPivots: THREE.Group[] = [];
+
+    // High-detail procedural water state (conforming cavity + wave shader + slosh spring + bubbles)
+    const waterWorldPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+    const waterLocalPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+    const waterUniforms = {
+      uTime: { value: 0 },
+      uAmp: { value: 0.0022 },
+      uTilt: { value: new THREE.Vector2() },
+      uRadius: { value: 0.1 },
+      uLevel: { value: 0.45 },
+      uBase: { value: 0.02 },
+    };
+    let waterSurface: THREE.Mesh | null = null;
+    let waterMeniscus: THREE.Mesh | null = null;
+    let waterBubbles: {
+      mesh: THREE.InstancedMesh;
+      seeds: { angle: number; rFrac: number; phase: number; speed: number; size: number }[];
+    } | null = null;
+    let cavityProfile: Pt[] = [];
+    let cavityRange = { base: 0.02, top: 0.78 };
+    let currentFill = THREE.MathUtils.clamp(propsRef.current.waterFill, 0.08, 0.96);
+    let fillVel = 0;
+    const sloshTilt = new THREE.Vector2();
+    const sloshVel = new THREE.Vector2();
+    let sloshExcite = 0.25;
+    const bubbleDummy = new THREE.Object3D();
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    const meniscusNormal = new THREE.Vector3(0, 1, 0);
 
     const disposeGroup = (grp: THREE.Group) => {
       grp.traverse((obj) => {
@@ -486,7 +585,10 @@ export function HeroBottle3D({
         bottleGroup = null;
       }
       charmPivots = [];
-      waterCap = null;
+      waterSurface = null;
+      waterMeniscus = null;
+      waterBubbles = null;
+      cavityProfile = [];
 
       const { bottleId: bid, color: col, finish: fin, showStickers: st, charms: ch, peekWater: pk } =
         propsRef.current;
@@ -497,18 +599,37 @@ export function HeroBottle3D({
 
       const isSeeThrough = spec.defaultClear || fin === "frosted" || pk;
 
+      const normProfile: Pt[] = spec.segments.flatMap((seg) =>
+        seg.points.map(([r, y]) => [r * s, y * s] as Pt)
+      );
+
       const makeBodyMat = () => {
         if (pk || (spec.defaultClear && fin !== "steel")) {
-          return new THREE.MeshPhysicalMaterial({
+          const isFrosted = fin === "frosted";
+          const mat = new THREE.MeshPhysicalMaterial({
             color: col,
-            roughness: fin === "frosted" ? 0.34 : 0.1,
+            roughness: isFrosted ? 0.34 : 0.06,
             metalness: 0,
-            transmission: 0.42,
+            clearcoat: 1,
+            clearcoatRoughness: isFrosted ? 0.35 : 0.04,
             transparent: true,
-            opacity: pk ? 0.46 : 0.68,
-            clearcoat: 0.9,
+            opacity: pk ? 0.16 : isFrosted ? 0.28 : 0.11,
+            side: THREE.DoubleSide,
             depthWrite: false,
+            envMapIntensity: 1.5,
           });
+          // Fresnel glass/Tritan rim: crystal clear face-on so water pops, bright defined edges
+          const edgeAlpha = pk ? 0.56 : isFrosted ? 0.68 : 0.62;
+          const power = isFrosted ? 2.0 : 2.5;
+          const glow = isFrosted ? 0.08 : 0.13;
+          mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              "#include <opaque_fragment>",
+              fresnelGlsl(edgeAlpha, power, glow)
+            );
+          };
+          mat.customProgramCacheKey = () => `hero-fresnel-${edgeAlpha}-${power}-${glow}`;
+          return mat;
         }
         if (fin === "steel") {
           return new THREE.MeshStandardMaterial({
@@ -590,38 +711,146 @@ export function HeroBottle3D({
         grp.add(loop);
       }
 
-      // Procedural water volume inside bottle
+      // High-detail procedural water volume conforming to the exact bottle cavity
       if (isSeeThrough) {
-        const fill = 0.68;
-        const h = (spec.waterTop - spec.waterBase) * fill * s;
-        const r = spec.waterR * s;
-        const waterMat = new THREE.MeshPhysicalMaterial({
-          color: "#43c9fa",
-          roughness: 0.12,
+        const cBase = spec.cavity.base * s;
+        const cTop = spec.cavity.top * s;
+        const cWall = spec.cavity.wall * s;
+        cavityRange = { base: cBase, top: cTop };
+        cavityProfile = buildInsetCavity(normProfile, cWall, cBase, cTop);
+
+        // 1. Conforming lathe liquid body with depth gradient + Fresnel rim + tilted world clip plane
+        const bodyMat = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color("#ffffff"),
+          roughness: 0.07,
           metalness: 0,
+          clearcoat: 0.6,
+          clearcoatRoughness: 0.05,
           transparent: true,
-          opacity: 0.84,
-          clearcoat: 0.8,
+          opacity: 0.64,
+          side: THREE.DoubleSide,
+          clippingPlanes: [waterWorldPlane],
+          envMapIntensity: 0.55,
         });
+        bodyMat.onBeforeCompile = (shader) => {
+          Object.assign(shader.uniforms, waterUniforms);
+          shader.vertexShader = shader.vertexShader
+            .replace("#include <common>", "#include <common>\nvarying float vMY;")
+            .replace("#include <begin_vertex>", "#include <begin_vertex>\nvMY = position.y;");
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              "#include <common>",
+              "#include <common>\nvarying float vMY;\nuniform float uLevel;\nuniform float uBase;"
+            )
+            .replace(
+              "#include <color_fragment>",
+              /* glsl */ `#include <color_fragment>
+              float mT = smoothstep(uBase, max(uBase + 0.001, uLevel), vMY);
+              vec3 deepCol = vec3(0.025, 0.24, 0.68);
+              vec3 midCol = vec3(0.08, 0.56, 0.86);
+              vec3 topCol = vec3(0.32, 0.82, 0.96);
+              vec3 waterGrad = mix(deepCol, midCol, smoothstep(0.0, 0.65, mT));
+              diffuseColor.rgb = mix(waterGrad, topCol, smoothstep(0.55, 1.0, mT));`
+            )
+            .replace(
+              "#include <emissivemap_fragment>",
+              "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.42;"
+            )
+            .replace("#include <opaque_fragment>", fresnelGlsl(0.92, 2.2, 0.07));
+        };
+        bodyMat.customProgramCacheKey = () => "hero-water-body-v2";
+
         const waterBody = new THREE.Mesh(
-          new THREE.CylinderGeometry(r * 0.96, r * 0.94, h, 40, 1, false),
-          waterMat
+          new THREE.LatheGeometry(
+            cavityProfile.map(([r, y]) => new THREE.Vector2(r, y)),
+            64
+          ),
+          bodyMat
         );
-        waterBody.position.y = spec.waterBase * s + h / 2;
         waterBody.renderOrder = 1;
         grp.add(waterBody);
 
-        const capMat = new THREE.MeshPhysicalMaterial({
-          color: "#9ef0ff",
-          roughness: 0.08,
+        // 2. Subdivided polar wave surface with real-time ripples + slosh normals
+        const surfaceMat = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color("#56d6fa"),
+          roughness: 0.03,
+          metalness: 0,
+          clearcoat: 1,
+          clearcoatRoughness: 0.03,
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.84,
+          side: THREE.DoubleSide,
+          envMapIntensity: 0.9,
+          emissive: new THREE.Color("#1ea4ea"),
+          emissiveIntensity: 0.34,
         });
-        waterCap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.96, 40), capMat);
-        waterCap.rotation.x = -Math.PI / 2;
-        waterCap.position.y = spec.waterBase * s + h + 0.001;
-        waterCap.renderOrder = 1;
-        grp.add(waterCap);
+        surfaceMat.onBeforeCompile = (shader) => {
+          Object.assign(shader.uniforms, waterUniforms);
+          shader.vertexShader = shader.vertexShader
+            .replace("#include <common>", `#include <common>\n${WATER_WAVES_GLSL}`)
+            .replace(
+              "#include <beginnormal_vertex>",
+              /* glsl */ `
+              vec2 mP = position.xy * uRadius;
+              float mRr = clamp(length(position.xy), 0.0, 1.0);
+              float mRim = 1.0 - mRr * mRr;
+              float mE = 0.0015;
+              float mDx = (mWave(mP + vec2(mE, 0.0), mRim) - mWave(mP - vec2(mE, 0.0), mRim)) / (2.0 * mE) + uTilt.x;
+              float mDy = (mWave(mP + vec2(0.0, mE), mRim) - mWave(mP - vec2(0.0, mE), mRim)) / (2.0 * mE) + uTilt.y;
+              vec3 objectNormal = normalize(vec3(-mDx, -mDy, 1.0));
+              #ifdef USE_TANGENT
+                vec3 objectTangent = vec3(tangent.xyz);
+              #endif`
+            )
+            .replace(
+              "#include <begin_vertex>",
+              /* glsl */ `
+              vec3 transformed = vec3(mP, dot(uTilt, mP) + mWave(mP, mRim));`
+            );
+        };
+        surfaceMat.customProgramCacheKey = () => "hero-water-surface-v2";
+
+        waterSurface = new THREE.Mesh(new THREE.RingGeometry(0.0001, 1, 64, 12), surfaceMat);
+        waterSurface.rotation.x = -Math.PI / 2;
+        waterSurface.renderOrder = 2;
+        grp.add(waterSurface);
+
+        // 3. Delicate glowing meniscus rim hugging the bottle wall at the waterline
+        const meniscusMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color("#d8f8ff"),
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+        waterMeniscus = new THREE.Mesh(new THREE.TorusGeometry(1, 0.022, 10, 64), meniscusMat);
+        waterMeniscus.rotation.x = Math.PI / 2;
+        waterMeniscus.renderOrder = 2;
+        grp.add(waterMeniscus);
+
+        // 4. Subtle rising micro-bubbles suspended inside the water volume
+        const bubbleCount = 18;
+        const bubbleGeo = new THREE.SphereGeometry(1, 10, 10);
+        const bubbleMat = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color("#e8fbff"),
+          roughness: 0.05,
+          metalness: 0,
+          clearcoat: 1,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+          clippingPlanes: [waterWorldPlane],
+        });
+        const bubbleMesh = new THREE.InstancedMesh(bubbleGeo, bubbleMat, bubbleCount);
+        bubbleMesh.renderOrder = 2;
+        const seeds = Array.from({ length: bubbleCount }, (_, i) => ({
+          angle: (i * 2.39996) % (Math.PI * 2),
+          rFrac: 0.18 + ((i * 37) % 68) / 100,
+          phase: ((i * 19) % 100) / 100,
+          speed: 0.065 + ((i * 13) % 10) * 0.009,
+          size: 0.0045 + ((i * 7) % 5) * 0.0014,
+        }));
+        grp.add(bubbleMesh);
+        waterBubbles = { mesh: bubbleMesh, seeds };
       }
 
       // Wrap-around stickers
@@ -649,9 +878,11 @@ export function HeroBottle3D({
         grp.add(stickerMesh);
       }
 
-      // Neck charm ring + hanging 3D charms
+      // Neck charm ring + hanging 3D charms anchored directly onto the cord
       if (ch.length > 0) {
-        const ringGeo = new THREE.TorusGeometry(spec.ringR * s, 0.0085, 12, 48);
+        const ringRad = spec.ringR * s;
+        const ringY = spec.ringY * s;
+        const ringGeo = new THREE.TorusGeometry(ringRad, 0.008, 12, 48);
         const ringMat = new THREE.MeshStandardMaterial({
           color: "#8ce6fa",
           roughness: 0.35,
@@ -659,22 +890,36 @@ export function HeroBottle3D({
         });
         const neckRing = new THREE.Mesh(ringGeo, ringMat);
         neckRing.rotation.x = Math.PI / 2;
-        neckRing.position.y = spec.ringY * s;
+        neckRing.position.y = ringY;
         grp.add(neckRing);
 
-        const angles = ch.length === 1 ? [0.18] : [-0.36, 0.42, -0.92, 0.98, 2.2];
+        const charmScale = bid === "carafe" ? 0.92 : 1;
+
+        const angles = ch.length === 1 ? [0.22] : [-0.36, 0.42, -0.92, 0.98, 2.2];
         ch.forEach((cid, idx) => {
           const angle = angles[idx % angles.length];
-          const pivot = new THREE.Group();
-          const rad = (spec.ringR + 0.22) * s;
-          pivot.position.set(Math.sin(angle) * rad, spec.ringY * s, Math.cos(angle) * rad);
-          pivot.rotation.y = angle;
-          // Push charm slightly outside the bottle shoulder so it hangs cleanly in front of the wall
+          // Outer anchor sits right on the neck cord so the jump ring interlocks cleanly
+          const anchor = new THREE.Group();
+          anchor.position.set(Math.sin(angle) * ringRad, ringY, Math.cos(angle) * ringRad);
+          anchor.rotation.y = angle;
+
+          const charmLength = (cid === "beads" ? 0.19 : 0.165) * charmScale;
+          const charmDepth = (cid === "bow" ? 0.024 : 0.044) * charmScale;
+          const tilt = computeClearanceTilt(normProfile, ringRad, ringY, charmLength, charmDepth);
+
+          // Tilt outward along the shoulder while keeping the top ring locked at (0, 0, 0)
+          const tiltGroup = new THREE.Group();
+          tiltGroup.rotation.x = -tilt;
+
+          const swingPivot = new THREE.Group();
           const charmMesh = buildCharmMesh(cid);
-          charmMesh.position.z = Math.max(0.018, (spec.stickerR - spec.ringR + 0.45) * s);
-          pivot.add(charmMesh);
-          grp.add(pivot);
-          charmPivots.push(pivot);
+          charmMesh.scale.setScalar(charmScale);
+          swingPivot.add(charmMesh);
+
+          tiltGroup.add(swingPivot);
+          anchor.add(tiltGroup);
+          grp.add(anchor);
+          charmPivots.push(swingPivot);
         });
       }
 
@@ -691,6 +936,17 @@ export function HeroBottle3D({
     let targetRotY = -0.18;
     let currentRotY = -0.18;
     let velocity = 0;
+
+    pulseImpulseRef.current = () => {
+      if (!dragging) {
+        velocity += 0.045;
+      }
+      // Stir the water surface with a lively slosh when a drink is logged
+      const a = Math.random() * Math.PI * 2;
+      sloshVel.x += Math.cos(a) * 0.72;
+      sloshVel.y += Math.sin(a) * 0.72;
+      sloshExcite = Math.min(1, sloshExcite + 0.85);
+    };
 
     const onDown = (e: PointerEvent) => {
       dragging = true;
@@ -735,7 +991,8 @@ export function HeroBottle3D({
 
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      const t = clock.getElapsedTime();
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
 
       if (!dragging) {
         if (!reducedMotion) targetRotY += 0.0024;
@@ -752,9 +1009,95 @@ export function HeroBottle3D({
       turntable.position.y = reducedMotion ? 0 : Math.sin(t * 1.4) * 0.016;
       dom.style.cursor = dragging ? "grabbing" : "grab";
 
-      // Gentle water shimmer
-      if (waterCap && !reducedMotion) {
-        waterCap.rotation.z = Math.sin(t * 1.8) * 0.04;
+      // Spring-driven fill + damped slosh physics + world-synced clipping plane
+      const targetFill = THREE.MathUtils.clamp(propsRef.current.waterFill, 0.08, 0.96);
+      if (reducedMotion) {
+        currentFill = targetFill;
+        fillVel = 0;
+        sloshTilt.set(0, 0);
+        sloshVel.set(0, 0);
+        sloshExcite = 0;
+      } else {
+        const fk = 24;
+        const fc = 2 * Math.sqrt(fk) * 0.86;
+        fillVel += (fk * (targetFill - currentFill) - fc * fillVel) * dt;
+        currentFill = THREE.MathUtils.clamp(currentFill + fillVel * dt, 0.06, 0.98);
+
+        // Excite slosh gently when spinning the bottle
+        if (Math.abs(spinDelta) > 0.004) {
+          sloshVel.x += THREE.MathUtils.clamp(spinDelta * 5.2, -0.5, 0.5);
+          sloshVel.y += THREE.MathUtils.clamp(-spinDelta * 3.1, -0.35, 0.35);
+          sloshExcite = Math.min(1, sloshExcite + Math.abs(spinDelta) * 2.8);
+        }
+        const k = 44;
+        const c = 2.5;
+        sloshVel.x += (-k * sloshTilt.x - c * sloshVel.x) * dt;
+        sloshVel.y += (-k * sloshTilt.y - c * sloshVel.y) * dt;
+        const maxTilt = 0.15;
+        sloshTilt.x = THREE.MathUtils.clamp(sloshTilt.x + sloshVel.x * dt, -maxTilt, maxTilt);
+        sloshTilt.y = THREE.MathUtils.clamp(sloshTilt.y + sloshVel.y * dt, -maxTilt, maxTilt);
+        sloshExcite *= Math.exp(-dt * 1.35);
+      }
+
+      if (bottleGroup && waterSurface && cavityProfile.length > 1) {
+        const span = cavityRange.top - cavityRange.base;
+        const h = cavityRange.base + span * currentFill;
+        const r = profileRadiusAt(cavityProfile, h);
+        const tiltMag = sloshTilt.length();
+        const rr = Math.max(
+          0.01,
+          Math.min(
+            r,
+            profileRadiusAt(cavityProfile, Math.min(cavityRange.top, h + tiltMag * r)),
+            profileRadiusAt(cavityProfile, Math.max(cavityRange.base, h - tiltMag * r))
+          )
+        );
+        const room = Math.min(h - cavityRange.base, cavityRange.top - h);
+        const limit = Math.min(1, room / Math.max(1e-4, rr * 0.16));
+        const tx = sloshTilt.x * limit;
+        const ty = sloshTilt.y * limit;
+
+        waterSurface.position.y = h;
+        waterUniforms.uLevel.value = h;
+        waterUniforms.uBase.value = cavityRange.base;
+        waterUniforms.uRadius.value = rr * 0.995;
+        waterUniforms.uTilt.value.set(tx, ty);
+        waterUniforms.uTime.value = reducedMotion ? 0 : t * (0.9 + sloshExcite * 0.8);
+        waterUniforms.uAmp.value = 0.0022 * (1 + sloshExcite * 2.8) * Math.min(1, room * 32);
+
+        if (waterMeniscus) {
+          waterMeniscus.position.y = h + 0.001;
+          waterMeniscus.scale.setScalar(rr * 0.99);
+          meniscusNormal.set(-tx, 1, ty).normalize();
+          waterMeniscus.quaternion.setFromUnitVectors(zAxis, meniscusNormal);
+        }
+
+        // Transform local tilted clipping plane into world space (follows bottle bob & spin!)
+        turntable.updateMatrixWorld(true);
+        const len = Math.hypot(tx, 1, ty);
+        waterLocalPlane.normal.set(tx / len, -1 / len, -ty / len);
+        waterLocalPlane.constant = h / len;
+        waterWorldPlane.copy(waterLocalPlane).applyMatrix4(bottleGroup.matrixWorld);
+
+        // Animate rising micro-bubbles clipped inside the water cavity
+        if (waterBubbles) {
+          const usableH = Math.max(0.03, h - cavityRange.base - 0.012);
+          waterBubbles.seeds.forEach((seed, idx) => {
+            const prog = reducedMotion ? seed.phase : (seed.phase + t * seed.speed) % 1;
+            const by = cavityRange.base + 0.008 + prog * usableH;
+            const maxR = Math.max(0.008, profileRadiusAt(cavityProfile, by) - 0.012);
+            const br = maxR * seed.rFrac;
+            const wobble = reducedMotion ? 0 : Math.sin(t * 2.4 + idx) * 0.004;
+            const a = seed.angle + wobble * 12;
+            const fade = Math.sin(prog * Math.PI);
+            const sc = seed.size * (0.65 + 0.45 * fade);
+            bubbleDummy.position.set(Math.cos(a) * br, by, Math.sin(a) * br);
+            bubbleDummy.scale.setScalar(sc);
+            bubbleDummy.updateMatrix();
+            waterBubbles!.mesh.setMatrixAt(idx, bubbleDummy.matrix);
+          });
+          waterBubbles.mesh.instanceMatrix.needsUpdate = true;
+        }
       }
 
       // Charm pendulum sway
@@ -787,6 +1130,14 @@ export function HeroBottle3D({
   useEffect(() => {
     rebuildRef.current?.();
   }, [bottleId, color, finish, showStickers, charms, peekWater]);
+
+  const prevFillRef = useRef(waterFill);
+  useEffect(() => {
+    if (prevFillRef.current !== waterFill) {
+      prevFillRef.current = waterFill;
+      pulseImpulseRef.current?.();
+    }
+  }, [waterFill]);
 
   if (webglFailed) {
     return (

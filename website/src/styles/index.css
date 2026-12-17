@@ -94,6 +94,14 @@ body {
     #f6f8fb;
 }
 
+/* Deep midnight stage for dark-mode Dynamic Island preview */
+.desktop-stage-dark {
+  background:
+    radial-gradient(58% 60% at 16% 18%, rgba(14, 165, 233, 0.22) 0%, transparent 65%),
+    radial-gradient(52% 56% at 86% 84%, rgba(139, 92, 246, 0.22) 0%, transparent 65%),
+    #0b111c;
+}
+
 @layer components {
   /* Crisp ink black pill CTA (matching LEGODT Tumccu & Apple Store) */
   .btn-ink {

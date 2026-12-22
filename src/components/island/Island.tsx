@@ -7,6 +7,7 @@ import { CompactView } from "./CompactView";
 import type { IslandHit, IslandLayout } from "../../lib/types";
 import { ISLAND_SHRINK, ISLAND_SPRING, SHELL, shellRect, union, windowSize } from "./geometry";
 import { LoggedView } from "./LoggedView";
+import { Ripples } from "./Ripples";
 import { SummaryView } from "./SummaryView";
 
 /** How long an expanded state lingers (while not hovered) before collapsing. */
@@ -72,6 +73,7 @@ const same = (a: IslandHit, b: IslandHit) => a.x === b.x && a.y === b.y && a.w =
 export function Island() {
   const mode = useStore((s) => s.mode);
   const backend = useStore((s) => s.backend);
+  const ripple = useStore((s) => s.rippleKey);
   const pending = useStore((s) => s.snapshot?.reminder.pending ?? false);
   const [shown, setShown] = useState<Mode>(mode);
   const [swap, setSwap] = useState<Swap>({ shrink: false, heavy: false });
@@ -167,6 +169,7 @@ export function Island() {
 
   return (
     <div className="relative h-full w-full">
+      {ripple > 0 && shown === "logged" && <Ripples key={ripple} rect={rect} />}
       <motion.div
         className="island-shell"
         data-mode={shown}

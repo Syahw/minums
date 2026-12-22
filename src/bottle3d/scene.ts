@@ -8,13 +8,9 @@
 // and off-screen canvases never render.
 
 import {
-  ACESFilmicToneMapping,
-  CanvasTexture,
-  Mesh,
-  MeshBasicMaterial,
+  NeutralToneMapping,
+  Group,
   PerspectiveCamera,
-  PlaneGeometry,
-  PMREMGenerator,
   Scene,
   SRGBColorSpace,
   type Material,
@@ -23,17 +19,23 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { type BottleMood, NO_MOOD } from "../lib/mood";
+import type { PetState } from "../lib/pet";
 import { CharmEditor, type EditorEvents } from "../charms/editor";
 import { CharmLibrary } from "../charms/library";
 import { CharmManager, type Placement } from "../charms/manager";
 import { EMPTY_LOOK, type Look } from "../look/look";
+import { Atmosphere } from "./atmosphere";
+import { Ground } from "./ground";
 import { applyLook, clearLook } from "./look";
 import { setSeeThrough } from "./materials";
 import type { BottleModel } from "./model";
+import { Party } from "./party";
+import { radiusAt, top } from "./profile";
 import { StickerEditor, type StickerEvents } from "./stickerEditor";
 import { StickerLayer } from "./stickers";
-import { WaterVolume } from "./water";
+import { studioEnvironment } from "./studioLight";
+import { WaterVolume, type WaterSound } from "./water";
 
 export interface SceneOptions {
   /** Orbit, zoom and tap-to-swirl. */
@@ -42,8 +44,20 @@ export interface SceneOptions {
   pan?: boolean;
   autoRotate?: boolean;
   reducedMotion?: boolean;
+  /** On a scrolling page (the website): wheel and vertical swipes scroll it, so no zoom. */
+  embedded?: boolean;
+  /** Strength of the shadow on the table (1). Pale pages want less. */
+  shadow?: number;
   /** Cap on device pixel ratio (2 is plenty; 1 for tiny widgets). */
   maxPixelRatio?: number;
+  /** Draw at exactly this pixel ratio instead (exports). */
+  pixelRatio?: number;
+  /** Leave room round the bottle: its size (1 fills the view) and how far down it sits (share of the height). */
+  framing?: { size: number; down: number };
+  /** Told about the water's sounds. */
+  onSound?: WaterSound;
+  /** Called with the canvas right after every frame. */
+  onFrame?: (canvas: HTMLCanvasElement) => void;
 }
 
 export function webglAvailable(): boolean {
@@ -57,15 +71,32 @@ export function webglAvailable(): boolean {
 
 const FOV = 26;
 const TARGET_Y = 0.5;
+/** How far the bottle tips to pour (rad). */
+const TIP = 0.34;
+/** A companion or fizz carries on this long after the last interaction, then rests (ms). */
+const AWAKE_MS = 60_000;
+/** Frame spacing while only that is moving (ms). */
+const AMBIENT_MS = 30;
+
+/** What's in the bottle. */
+export interface Contents {
+  type: string;
+  ice: boolean;
+}
 
 export class BottleScene {
   readonly canvas: HTMLCanvasElement;
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(FOV, 1, 0.01, 50);
+  private readonly camera = new PerspectiveCamera(FOV, 1, 0.1, 50);
   private readonly controls: OrbitControls;
   private readonly envTexture: Texture;
-  private readonly shadow: Mesh<PlaneGeometry, MeshBasicMaterial>;
+  private readonly ground = new Ground();
+  private readonly party = new Party();
+  private readonly air: Atmosphere;
+  private mood: BottleMood = NO_MOOD;
+  /** Lights that follow the camera round the bottle, with the environment. */
+  private readonly rig = new Group();
   private model: BottleModel | null = null;
   private water: WaterVolume | null = null;
   private seeThrough = true;
@@ -76,11 +107,24 @@ export class BottleScene {
   readonly stickers: StickerLayer;
   private stickerEditor: StickerEditor | null = null;
   private autoRotate: boolean;
+  private contents: Contents = { type: "water", ice: false };
+  private pet: PetState | null = null;
+  private pouring = false;
+  /** Current tip of the bottle (rad) and its speed. */
+  private lean = 0;
+  private leanVel = 0;
+  private activeAt = 0;
+  /** The last frame moved only by itself, so the next can wait a little. */
+  private ambient = false;
   private raf = 0;
   private last = 0;
   private visible = true;
   private disposed = false;
   private lastAzimuth = 0;
+  private lastPolar = 0;
+  /** Smoothed camera speeds (rad/s), which the water feels. */
+  private turn = 0;
+  private tip = 0;
   /** The bottle's spin as seen by its charms (rad/s), from the camera orbit. */
   private spin = 0;
   private readonly charmLib = new CharmLibrary();
@@ -100,14 +144,18 @@ export class BottleScene {
     this.scene.add(this.charms.group);
     this.stickers = new StickerLayer(() => this.invalidate());
     this.scene.add(this.stickers.group);
+    this.air = new Atmosphere(!!opts.reducedMotion);
+    this.scene.add(this.party.group, this.air.group);
     // At 2× and above the pixels are already fine enough; 4× multisampled
     // colour and depth buffers would more than double the canvas's GPU memory.
-    const dpr = Math.min(window.devicePixelRatio || 1, opts.maxPixelRatio ?? 2);
-    this.renderer = new WebGLRenderer({ antialias: dpr < 2, alpha: true, powerPreference: "low-power" });
+    // A small canvas (the dashboard's) can afford them, and needs them more.
+    const dpr = this.pixelRatio();
+    const small = host.clientWidth * host.clientHeight < 90_000;
+    this.renderer = new WebGLRenderer({ antialias: dpr < 2 || small || !!opts.embedded || !!opts.pixelRatio, alpha: true, powerPreference: "low-power" });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMapping = NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1;
     this.renderer.localClippingEnabled = true;
     this.canvas = this.renderer.domElement;
     this.canvas.style.display = "block";
@@ -116,35 +164,17 @@ export class BottleScene {
     this.canvas.style.touchAction = "none";
     host.appendChild(this.canvas);
 
-    // Image-based lighting from a procedural studio room: realistic reflections
+    // Image-based lighting from a procedural photo studio: shaped reflections
     // on steel and glass without shipping an HDR file.
-    const pmrem = new PMREMGenerator(this.renderer);
-    const room = new RoomEnvironment();
-    this.envTexture = pmrem.fromScene(room, 0.04).texture;
-    room.traverse((o) => {
-      if (o instanceof Mesh) {
-        o.geometry.dispose();
-        (o.material as MeshBasicMaterial).dispose();
-      }
-    });
-    pmrem.dispose();
+    this.envTexture = studioEnvironment(this.renderer);
     this.scene.environment = this.envTexture;
-    this.scene.environmentIntensity = 0.9;
 
-    const key = new DirectionalLight(0xffffff, 1.4);
-    key.position.set(2.5, 4, 3);
-    const rim = new DirectionalLight(0x9fdcff, 0.9);
-    rim.position.set(-3, 2, -2.5);
-    this.scene.add(key, rim);
-
-    // A soft contact shadow (a blurred disc texture), far cheaper than shadow maps.
-    this.shadow = new Mesh(
-      new PlaneGeometry(1, 1),
-      new MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false, opacity: 0.55 }),
-    );
-    this.shadow.rotation.x = -Math.PI / 2;
-    this.shadow.position.y = 0.001;
-    this.scene.add(this.shadow);
+    const key = new DirectionalLight(0xfffaf2, 1.5);
+    key.position.set(-2.8, 3.6, 2.6);
+    const rim = new DirectionalLight(0x9fdcff, 1.1);
+    rim.position.set(3, 2, -2.5);
+    this.rig.add(key, key.target, rim, rim.target);
+    this.scene.add(this.rig, this.ground.mesh);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enabled = opts.interactive !== false;
@@ -157,6 +187,11 @@ export class BottleScene {
     this.controls.minPolarAngle = 0.25;
     this.controls.maxPolarAngle = Math.PI * 0.62;
     this.controls.autoRotateSpeed = 1.6;
+    if (opts.embedded) {
+      this.controls.enableZoom = false;
+      // Set again here because OrbitControls claims every touch gesture.
+      this.canvas.style.touchAction = "pan-y";
+    }
     this.controls.autoRotate = this.autoRotate && !opts.reducedMotion;
     this.controls.addEventListener("change", this.invalidate);
     this.controls.addEventListener("start", this.invalidate);
@@ -174,16 +209,27 @@ export class BottleScene {
     this.scene.add(model.root);
     this.water = new WaterVolume(model.cavity, !!this.opts.reducedMotion);
     this.water.setFill(fill, false);
+    this.water.setContents(this.contents.type, this.contents.ice, false);
+    this.water.setPet(this.pet);
+    this.water.onSound = this.opts.onSound ?? null;
+    this.water.setMood(this.mood);
+    this.wake();
     this.scene.add(this.water.group);
     this.restyle();
     this.stickers.setBottle(model.root, model.radius, model.heightCm);
     this.charms.setBottle(model.outline, model.anchorHints, model.heightCm);
-    const s = model.radius * 3.4;
-    this.shadow.scale.set(s, s, 1);
-    this.shadow.visible = true;
+    this.ground.setBottle(radiusAt(model.outline, 0.03), this.water);
+    this.lightGround();
     this.frame(false);
     this.invalidate();
   }
+
+  /** Something happened: things that move by themselves carry on for a while. */
+  private wake = () => {
+    this.activeAt = performance.now();
+    this.ambient = false;
+    this.invalidate();
+  };
 
   /** Remove (and dispose) the current bottle, e.g. after a failed load. */
   clear() {
@@ -191,14 +237,61 @@ export class BottleScene {
     this.invalidate();
   }
 
+  /** Change what's in the bottle. Kept across model changes. */
+  setContents(c: Contents) {
+    this.contents = c;
+    this.water?.setContents(c.type, c.ice);
+    this.wake();
+  }
+
+  /** Who lives in the bottle. Kept across model changes. */
+  setPet(pet: PetState | null) {
+    this.pet = pet;
+    this.water?.setPet(pet);
+    this.wake();
+  }
+
+  /** The companion celebrates: loops `times` times. */
+  cheer(times = 1) {
+    this.water?.cheer(times);
+    this.wake();
+  }
+
+  /**
+   * The goal is reached: the bottle overflows, with confetti (leave that out
+   * where the canvas is too small for it), and its companion celebrates.
+   */
+  celebrate(confetti = true) {
+    this.cheer(3);
+    const model = this.model;
+    if (!model || !this.water || this.opts.reducedMotion) return;
+    this.water.overflow();
+    this.party.burst(top(model.cavity), (y) => radiusAt(model.outline, y), this.water.uniforms.uGlint.value, confetti);
+  }
+
+  /** What the day makes of the water and the air around it. */
+  setMood(mood: BottleMood) {
+    this.mood = mood;
+    this.water?.setMood(mood);
+    this.air.set(mood);
+    this.wake();
+  }
+
+  /** Tip the bottle while pouring from it. */
+  setPouring(on: boolean) {
+    this.pouring = on && !this.opts.reducedMotion;
+    this.wake();
+  }
+
   setFill(fraction: number, animate = true) {
-    this.water?.setFill(fraction, animate);
-    this.invalidate();
+    this.water?.setFill(fraction, animate, this.pouring);
+    this.wake();
   }
 
   setSeeThrough(on: boolean) {
     this.seeThrough = on;
     if (this.model) setSeeThrough(this.shell, this.isOpaque && on);
+    this.lightGround();
     this.invalidate();
   }
 
@@ -231,6 +324,13 @@ export class BottleScene {
   setAutoRotate(on: boolean) {
     this.autoRotate = on;
     this.controls.autoRotate = on && !this.opts.reducedMotion;
+    this.invalidate();
+  }
+
+  /** Turn steadily at one turn per `seconds` (null stops), even with reduced motion: only for making a clip. */
+  turnFor(seconds: number | null) {
+    this.controls.autoRotateSpeed = seconds ? 60 / seconds : 1.6;
+    this.controls.autoRotate = seconds ? true : this.autoRotate && !this.opts.reducedMotion;
     this.invalidate();
   }
 
@@ -283,6 +383,11 @@ export class BottleScene {
     this.invalidate();
   }
 
+  /** Draw another frame. */
+  redraw() {
+    this.invalidate();
+  }
+
   /** A PNG data URL of the current view (for thumbnails). */
   capture(): string {
     this.renderer.render(this.scene, this.camera);
@@ -298,6 +403,7 @@ export class BottleScene {
       azimuth: +this.controls.getAzimuthalAngle().toFixed(3),
       water: this.water?.debugState() ?? null,
       looping: this.raf !== 0,
+      lean: +this.lean.toFixed(3),
       children: this.model?.root.children.length ?? 0,
     };
   }
@@ -319,9 +425,9 @@ export class BottleScene {
     this.stickers.dispose();
     this.charms.dispose();
     this.charmLib.dispose();
-    this.shadow.geometry.dispose();
-    this.shadow.material.map?.dispose();
-    this.shadow.material.dispose();
+    this.ground.dispose();
+    this.party.dispose();
+    this.air.dispose();
     this.envTexture.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -340,10 +446,58 @@ export class BottleScene {
     this.shell = r.shell;
     this.isOpaque = r.opaque;
     setSeeThrough(this.shell, this.isOpaque && this.seeThrough);
+    this.lightGround();
+  }
+
+  /**
+   * Tip the bottle to pour. The camera rolls instead of the bottle, which looks
+   * the same and leaves charms, stickers and picking alone; the water feels
+   * gravity turn and stays level on screen.
+   */
+  private leanBottle(dt: number, az: number): boolean {
+    const target = this.pouring ? TIP : 0;
+    const w = 7.5; // critically damped
+    this.leanVel += (w * w * (target - this.lean) - 2 * w * this.leanVel) * dt;
+    this.lean += this.leanVel * dt;
+    if (Math.abs(target - this.lean) < 1e-4 && Math.abs(this.leanVel) < 1e-3) {
+      this.lean = target;
+      this.leanVel = 0;
+    }
+    this.ground.setFade((1 - this.lean / TIP) * (this.opts.shadow ?? 1));
+    if (this.lean === 0) return false;
+    // OrbitControls has just aimed the camera afresh, so this doesn't add up.
+    this.camera.rotateZ(this.lean);
+    const pull = -Math.tan(this.lean);
+    this.water?.accelerate(Math.cos(az) * pull, -Math.sin(az) * pull);
+    return true;
+  }
+
+  /** Light only reaches the table through a bottle that is really clear. */
+  private lightGround() {
+    this.ground.setClear(!this.isOpaque);
+  }
+
+  /**
+   * Turning the camera reads as handling the bottle, so the water feels it:
+   * inertia throws it sideways as a spin starts and back as it stops.
+   */
+  private feelMotion(dAz: number, dPolar: number, az: number, dt: number) {
+    const k = Math.min(1, dt * 18); // smooths uneven pointer events
+    const spin = this.turn + (dAz / dt - this.turn) * k;
+    const tip = this.tip + (dPolar / dt - this.tip) * k;
+    const clamp = (v: number) => Math.max(-0.3, Math.min(0.3, v));
+    const side = clamp(((spin - this.turn) / dt) * 0.011);
+    const away = clamp(((tip - this.tip) / dt) * 0.014);
+    this.turn = spin;
+    this.tip = tip;
+    if (Math.abs(side) + Math.abs(away) < 1e-4) return;
+    const c = Math.cos(az);
+    const s = Math.sin(az);
+    this.water?.accelerate(c * side + s * away, -s * side + c * away);
   }
 
   private clearModel() {
-    this.shadow.visible = false;
+    this.ground.setBottle(0, null);
     if (this.model) {
       setSeeThrough(this.shell, false);
       this.shell = [];
@@ -368,7 +522,7 @@ export class BottleScene {
     const halfV = 0.62;
     const halfH = Math.max(r * 1.6, 0.2);
     const t = Math.tan(((FOV / 2) * Math.PI) / 180);
-    this.fitDistance = Math.max(halfV, halfH / aspect) / t;
+    this.fitDistance = Math.max(halfV, halfH / aspect) / t / (this.opts.framing?.size ?? 1);
     this.controls.minDistance = this.fitDistance * 0.4;
     this.controls.maxDistance = this.fitDistance * 2.2;
     this.controls.target.set(0, TARGET_Y, 0);
@@ -379,6 +533,7 @@ export class BottleScene {
       this.camera.updateProjectionMatrix();
       this.controls.update();
       this.lastAzimuth = this.controls.getAzimuthalAngle();
+    this.lastPolar = this.controls.getPolarAngle();
       return;
     }
     this.framed = true;
@@ -393,14 +548,18 @@ export class BottleScene {
     this.controls.update();
     // Programmatic camera moves must not read as the user spinning the bottle.
     this.lastAzimuth = this.controls.getAzimuthalAngle();
+    this.lastPolar = this.controls.getPolarAngle();
   }
+
+  private pixelRatio = () => this.opts.pixelRatio ?? Math.min(window.devicePixelRatio || 1, this.opts.maxPixelRatio ?? 2);
 
   private resize = () => {
     const w = Math.max(1, this.host.clientWidth);
     const h = Math.max(1, this.host.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opts.maxPixelRatio ?? 2));
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.opts.framing) this.camera.setViewOffset(w, h, 0, -this.opts.framing.down * h, w, h);
     this.camera.updateProjectionMatrix();
     if (this.framed) this.frame(false);
     this.invalidate();
@@ -413,14 +572,14 @@ export class BottleScene {
 
     const io = new IntersectionObserver(([e]) => {
       this.visible = e.isIntersecting && !document.hidden;
-      if (this.visible) this.invalidate();
+      if (this.visible) this.wake();
     });
     io.observe(this.host);
     this.cleanups.push(() => io.disconnect());
 
     const onVis = () => {
       this.visible = !document.hidden;
-      if (this.visible) this.invalidate();
+      if (this.visible) this.wake();
       else {
         cancelAnimationFrame(this.raf);
         this.raf = 0;
@@ -432,6 +591,12 @@ export class BottleScene {
 
     // A click without a drag swirls the water.
     let down: { x: number; y: number } | null = null;
+    // Moving over the bottle wakes whoever lives in it.
+    const pm = () => {
+      if (this.water?.alive || this.air.alive) this.wake();
+    };
+    this.canvas.addEventListener("pointermove", pm);
+    this.cleanups.push(() => this.canvas.removeEventListener("pointermove", pm));
     const pd = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
     const pu = (e: PointerEvent) => {
       // Not while editing charms: there a click selects.
@@ -456,46 +621,45 @@ export class BottleScene {
 
   private tick = (now: number) => {
     this.raf = 0;
+    // Nothing but a companion or fizz: half the frames will do.
+    if (this.ambient && this.last && now - this.last < AMBIENT_MS) return this.invalidate();
     const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 1 / 60;
     this.last = now;
 
     const moving = this.controls.update(dt);
-    // Spinning the bottle nudges the liquid sideways (it lags the walls).
     const az = this.controls.getAzimuthalAngle();
     let dAz = az - this.lastAzimuth;
     if (dAz > Math.PI) dAz -= Math.PI * 2;
     if (dAz < -Math.PI) dAz += Math.PI * 2;
     this.lastAzimuth = az;
-    if (Math.abs(dAz) > 0.002 && !this.controls.autoRotate) {
-      this.water?.push(Math.cos(az) * dAz * 0.6, -Math.sin(az) * dAz * 0.6);
-    }
-    const wet = this.water?.update(dt) ?? false;
+    const polar = this.controls.getPolarAngle();
+    if (this.controls.autoRotate) this.turn = this.tip = 0;
+    else this.feelMotion(dAz, polar - this.lastPolar, az, dt);
+    this.lastPolar = polar;
+    // The studio stays with the camera.
+    this.rig.rotation.y = az;
+    this.scene.environmentRotation.y = az;
+    this.ground.mesh.rotation.y = az;
+    this.water?.setAzimuth(az);
+    const tipping = this.leanBottle(dt, az);
+    const awake = (!!this.water?.alive || this.air.alive) && now - this.activeAt < AWAKE_MS;
+    const wet = this.water?.update(dt, awake) ?? false;
     // Charms feel the bottle turn the opposite way to the camera's orbit.
     const spin = -dAz / dt;
     const spinAccel = (spin - this.spin) / dt;
     this.spin = spin;
     const swinging = this.charms.update(dt, spin, spinAccel);
+    const partying = this.party.update(dt);
+    const fading = this.air.update(dt, awake, this.camera);
     this.renderer.render(this.scene, this.camera);
+    this.opts.onFrame?.(this.canvas);
 
-    if (moving || wet || swinging || this.controls.autoRotate) this.invalidate();
+    const busy = partying || fading || moving || wet || tipping || swinging || this.controls.autoRotate;
+    this.ambient = !busy && awake;
+    if (busy || awake) this.invalidate();
     else {
       this.last = 0;
-      this.spin = 0;
+      this.spin = this.turn = this.tip = 0;
     }
   };
-}
-
-function shadowTexture(): CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d")!;
-  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0, "rgba(0,0,0,0.55)");
-  grad.addColorStop(0.45, "rgba(0,0,0,0.22)");
-  grad.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 128);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  return t;
 }

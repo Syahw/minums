@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { achievementById } from "../../lib/achievements";
 import { fmtDayLong, progress } from "../../lib/format";
 import { call, collapse, installUpdate, setState, useStore, type Tab } from "../../lib/store";
+import { Confetti } from "../ui/Confetti";
 import { Droplet } from "../ui/Droplet";
 import { BottleIcon, ChevronUp, EyeOffIcon } from "../ui/Icons";
 import { Medal } from "../ui/Medal";
@@ -22,23 +23,27 @@ const TABS: { value: Tab; label: string }[] = [
 export function Dashboard() {
   const snap = useStore((s) => s.snapshot);
   const tab = useStore((s) => s.tab);
+  const party = useStore((s) => s.partyKey);
   const drag = useRef<{ x: number; y: number } | null>(null);
   if (!snap) return null;
 
-  // The header doubles as a drag handle (buttons excluded).
+  const hasIsland = snap.capabilities.island;
+
+  // The header doubles as a drag handle on desktop (buttons excluded).
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button === 0 && !(e.target as HTMLElement).closest("button")) drag.current = { x: e.screenX, y: e.screenY };
+    if (hasIsland && e.button === 0 && !(e.target as HTMLElement).closest("button")) drag.current = { x: e.screenX, y: e.screenY };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (d && e.buttons === 1 && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 4) {
+    if (hasIsland && d && e.buttons === 1 && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 4) {
       drag.current = null;
       void call((b) => b.startDragging());
     }
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
+      <Confetti play={party} />
       <header
         className="flex h-[52px] shrink-0 items-center gap-2.5 pr-3 pl-4"
         onPointerDown={onPointerDown}
@@ -50,27 +55,29 @@ export function Dashboard() {
           <div className="text-[14px] font-semibold tracking-[-0.01em]">Minums</div>
           <div className="text-fg-3 text-[11px]">{fmtDayLong(snap.today.day)}</div>
         </div>
-        <div className="ml-auto flex items-center">
-          <button
-            className="icon-btn"
-            onClick={() => void call((b) => b.openStudio())}
-            aria-label="Open Bottle Studio"
-            title="Bottle Studio"
-          >
-            <BottleIcon size={15} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => void call((b) => b.hideIsland(60))}
-            aria-label="Hide island for one hour"
-            title="Hide for 1 hour (bring it back from the menu bar / tray)"
-          >
-            <EyeOffIcon size={15} />
-          </button>
-          <button className="icon-btn" onClick={collapse} aria-label="Collapse" title="Collapse (Esc)">
-            <ChevronUp size={16} />
-          </button>
-        </div>
+        {hasIsland && (
+          <div className="ml-auto flex items-center">
+            <button
+              className="icon-btn"
+              onClick={() => void call((b) => b.openStudio())}
+              aria-label="Open Bottle Studio"
+              title="Bottle Studio"
+            >
+              <BottleIcon size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => void call((b) => b.hideIsland(60))}
+              aria-label="Hide island for one hour"
+              title="Hide for 1 hour (bring it back from the menu bar / tray)"
+            >
+              <EyeOffIcon size={15} />
+            </button>
+            <button className="icon-btn" onClick={collapse} aria-label="Collapse" title="Collapse (Esc)">
+              <ChevronUp size={16} />
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="shrink-0 px-4 pb-3">

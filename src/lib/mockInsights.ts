@@ -1,4 +1,4 @@
-// Browser-preview copy of src-tauri/src/insights.rs, so the web preview and UI
+// Browser-preview copy of src-tauri/src/core/insights.rs, so the web preview and UI
 // tests show realistic Insights. The Rust module is the source of truth (and is
 // what the app uses); this copy follows its counting rules and thresholds but
 // only carries the main observations (no weekday/weekend or month-on-month).

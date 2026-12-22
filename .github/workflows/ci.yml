@@ -25,6 +25,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-ios' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -39,3 +40,6 @@ jobs:
         run: npm run lint:rust
       - name: Rust tests
         run: npm run test:rust
+      - name: Mobile target check (iOS)
+        if: matrix.os == 'macos-latest'
+        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios

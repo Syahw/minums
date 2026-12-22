@@ -1,9 +1,13 @@
 // Renders Minums' icon artwork (SVG → PNG). Run `npm run icons` to regenerate
-// all platform icons (it then calls `tauri icon` for .icns/.ico/etc).
+// all platform icons. That runs three steps, in this order:
+//   1. this script: the desktop tile, tray icons and web logo
+//   2. `tauri icon`: .icns/.ico/etc. (it also writes mobile icons from the tile)
+//   3. this script with --mobile: replaces those with proper iOS and Android ones
 import { Resvg } from "@resvg/resvg-js";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = (p) => join(root, p);
@@ -15,81 +19,60 @@ const drop = (cx, cy, r) =>
    A ${r} ${r} 0 0 1 ${cx - r} ${cy}
    C ${cx - r} ${cy - 0.95 * r}, ${cx - 0.25 * r} ${cy - 1.75 * r}, ${cx} ${cy - 2.35 * r} Z`;
 
-// ── the app icon: "Minums Aqua" (Tumbler Pals) ─────────────────────────
-// A brand-aqua tumbler with a face, Teddy and Droplet hanging from its handle,
-// on a sky → aqua → mint tile. macOS grid: an 824 tile at (100, 100), 186 corners.
-const TILE = 'x="100" y="100" width="824" height="824" rx="186"';
+// ── the app icon: "Tumbler buddy" ──────────────────────────────────────
+// A smiling tumbler, half full, on a sky → deep blue field. Drawn on a 1024
+// square; background and foreground stay separate for Android's adaptive icon.
+const CUP = "M308 392H716L672 796Q664 862 598 862H426Q360 862 352 796Z";
+const INK = "#0B2A5B";
+const BLUSH = "#FF8FB0";
+const defs = `<defs>
+  <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="200" y1="0" x2="824" y2="1024"><stop offset="0" stop-color="#36C9FA"/><stop offset="1" stop-color="#0A63E9"/></linearGradient>
+  <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="330" cy="190" r="620"><stop offset="0" stop-color="#B8F6FF" stop-opacity=".55"/><stop offset="1" stop-color="#B8F6FF" stop-opacity="0"/></radialGradient>
+  <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="0" y1="392" x2="0" y2="862"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DDF3FF"/></linearGradient>
+  <linearGradient id="water" gradientUnits="userSpaceOnUse" x1="0" y1="540" x2="0" y2="862"><stop offset="0" stop-color="#7BE3FF"/><stop offset="1" stop-color="#2FB2F7"/></linearGradient>
+  <linearGradient id="lid" gradientUnits="userSpaceOnUse" x1="0" y1="290" x2="0" y2="420"><stop offset="0" stop-color="#CFC0FF"/><stop offset="1" stop-color="#9C86F5"/></linearGradient>
+  <linearGradient id="straw" gradientUnits="userSpaceOnUse" x1="560" y1="130" x2="560" y2="320"><stop offset="0" stop-color="#FF9DBB"/><stop offset="1" stop-color="#FF6B96"/></linearGradient>
+  <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#04318A" flood-opacity=".38"/></filter>
+  <clipPath id="cup"><path d="${CUP}"/></clipPath>
+</defs>`;
 
-// A tiny kawaii face: eyes, smile, blush. s = scale.
-const face = (cx, cy, s, ink = "#2a2f3a", blush = "#ff8fb1") => `
-  <ellipse cx="${cx - 30 * s}" cy="${cy + 20 * s}" rx="${13 * s}" ry="${8 * s}" fill="${blush}" opacity=".7"/>
-  <ellipse cx="${cx + 30 * s}" cy="${cy + 20 * s}" rx="${13 * s}" ry="${8 * s}" fill="${blush}" opacity=".7"/>
-  <circle cx="${cx - 20 * s}" cy="${cy}" r="${7 * s}" fill="${ink}"/>
-  <circle cx="${cx + 20 * s}" cy="${cy}" r="${7 * s}" fill="${ink}"/>
-  <circle cx="${cx - 18 * s}" cy="${cy - 2.5 * s}" r="${2.2 * s}" fill="#fff"/>
-  <circle cx="${cx + 22 * s}" cy="${cy - 2.5 * s}" r="${2.2 * s}" fill="#fff"/>
-  <path d="M ${cx - 9 * s} ${cy + 13 * s} Q ${cx} ${cy + 22 * s} ${cx + 9 * s} ${cy + 13 * s}" fill="none" stroke="${ink}" stroke-width="${4 * s}" stroke-linecap="round"/>`;
+const background = `<rect width="1024" height="1024" fill="url(#bg)"/><rect width="1024" height="1024" fill="url(#glow)"/>`;
 
-// Keyring hardware: a ring and a short chain from (x, y) down `len`.
-const ring = (x, y, len, s = 1) => `
-  <circle cx="${x}" cy="${y}" r="${17 * s}" fill="none" stroke="#e6ebf2" stroke-width="${7 * s}"/>
-  <circle cx="${x}" cy="${y}" r="${17 * s}" fill="none" stroke="#9aa6b8" stroke-width="${2 * s}" opacity=".6"/>
-  ${Array.from({ length: Math.max(1, Math.round(len / (22 * s))) }, (_, i) =>
-    `<ellipse cx="${x}" cy="${y + 26 * s + i * 22 * s}" rx="${6 * s}" ry="${10 * s}" fill="none" stroke="#dfe5ee" stroke-width="${4.5 * s}"/>`).join("")}`;
+const buddy = `
+  <g filter="url(#shadow)">
+    <path d="M552 330L590 150" stroke="url(#straw)" stroke-width="58" stroke-linecap="round"/>
+    <path d="${CUP}" fill="url(#body)"/>
+    <g clip-path="url(#cup)">
+      <path d="M280 566Q396 506 512 556T744 546V880H280Z" fill="url(#water)"/>
+      <path d="M340 392H384L418 862H378Z" fill="#fff" opacity=".38"/>
+    </g>
+    <rect x="318" y="262" width="388" height="100" rx="42" fill="#B7A4FB"/>
+    <rect x="272" y="314" width="480" height="104" rx="46" fill="url(#lid)"/>
+    <rect x="312" y="332" width="210" height="18" rx="9" fill="#fff" opacity=".55"/>
+  </g>
+  <circle cx="430" cy="662" r="31" fill="${INK}"/><circle cx="594" cy="662" r="31" fill="${INK}"/>
+  <circle cx="440" cy="651" r="10" fill="#fff"/><circle cx="604" cy="651" r="10" fill="#fff"/>
+  <path d="M476 685Q512 740 548 685" fill="none" stroke="${INK}" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="387" cy="707" rx="26" ry="16" fill="${BLUSH}"/><ellipse cx="637" cy="707" rx="26" ry="16" fill="${BLUSH}"/>`;
 
-// Charms, centred at (x, y) for the body; s = scale.
-const charmDrop = (x, y, s, c1 = "#bff3ff", c2 = "#55DDF2") => `
-  <defs><linearGradient id="cd${x}${y}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
-  <path d="${drop(x, y + 20 * s, 46 * s)}" fill="url(#cd${x}${y})" stroke="#ffffff" stroke-opacity=".7" stroke-width="${4 * s}"/>
-  <ellipse cx="${x - 18 * s}" cy="${y - 20 * s}" rx="${8 * s}" ry="${16 * s}" transform="rotate(25 ${x - 18 * s} ${y - 20 * s})" fill="#fff" opacity=".6"/>
-  ${face(x, y + 22 * s, 0.75 * s)}`;
-const charmBear = (x, y, s) => `
-  <circle cx="${x - 34 * s}" cy="${y - 32 * s}" r="${18 * s}" fill="#e9b98a"/><circle cx="${x + 34 * s}" cy="${y - 32 * s}" r="${18 * s}" fill="#e9b98a"/>
-  <circle cx="${x - 34 * s}" cy="${y - 32 * s}" r="${8 * s}" fill="#f7d9bd"/><circle cx="${x + 34 * s}" cy="${y - 32 * s}" r="${8 * s}" fill="#f7d9bd"/>
-  <circle cx="${x}" cy="${y}" r="${48 * s}" fill="#f0c597" stroke="#fff" stroke-opacity=".6" stroke-width="${4 * s}"/>
-  <ellipse cx="${x}" cy="${y + 18 * s}" rx="${20 * s}" ry="${14 * s}" fill="#fbe6d2"/>
-  ${face(x, y + 4 * s, 0.7 * s, "#3b2a1d", "#ff9fb0")}`;
+// One colour, for Android 13+ themed icons: the face is cut out.
+const buddyMono = `
+  <path d="M552 262L590 150" stroke="#000" stroke-width="58" stroke-linecap="round"/>
+  <rect x="272" y="270" width="480" height="104" rx="46"/>
+  <path fill-rule="evenodd" d="M308 408H716L672 796Q664 862 598 862H426Q360 862 352 796ZM399 640a31 31 0 1 0 62 0a31 31 0 1 0-62 0M563 640a31 31 0 1 0 62 0a31 31 0 1 0-62 0M468 690Q512 770 556 690Z"/>`;
 
-// A cute tumbler (lid, straw, handle, face). Colours are parameters.
-function tumbler({ body = "#7fe3f5", body2 = "#3fc0dd", lid = "#ffffff", lidShade = "#dfe8f1", straw = "#ff7fa8", band = "#ffffff", handle = true, x = 0 } = {}) {
-  const o = (v) => v + x;
-  return `
-  <defs>
-    <linearGradient id="tb${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${body2}"/><stop offset=".45" stop-color="${body}"/><stop offset="1" stop-color="${body2}"/></linearGradient>
-    <linearGradient id="tl${x}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${lid}"/><stop offset="1" stop-color="${lidShade}"/></linearGradient>
-  </defs>
-  <rect x="${o(556)}" y="158" width="38" height="200" rx="19" transform="rotate(18 ${o(575)} 330)" fill="${straw}"/>
-  <rect x="${o(556)}" y="158" width="12" height="200" rx="6" transform="rotate(18 ${o(575)} 330)" fill="#fff" opacity=".35"/>
-  ${handle ? `<path d="M ${o(660)} 430 C ${o(790)} 420, ${o(800)} 640, ${o(640)} 660" fill="none" stroke="${body2}" stroke-width="40" stroke-linecap="round"/>
-  <path d="M ${o(660)} 430 C ${o(790)} 420, ${o(800)} 640, ${o(640)} 660" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="10" stroke-linecap="round" transform="translate(-6 -6)"/>` : ""}
-  <path d="M ${o(352)} 392 L ${o(672)} 392 L ${o(636)} 800 Q ${o(632)} 846 ${o(588)} 846 L ${o(436)} 846 Q ${o(392)} 846 ${o(388)} 800 Z" fill="url(#tb${x})"/>
-  <rect x="${o(366)}" y="520" width="292" height="40" fill="${band}" opacity=".9"/>
-  <path d="M ${o(392)} 410 L ${o(410)} 800" stroke="#fff" stroke-opacity=".35" stroke-width="14" stroke-linecap="round"/>
-  <rect x="${o(332)}" y="330" width="360" height="78" rx="30" fill="url(#tl${x})"/>
-  <rect x="${o(372)}" y="300" width="280" height="46" rx="22" fill="${lid}"/>
-  ${face(o(512), 660, 1.25)}`;
-}
+const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${defs}${body}</svg>`;
+const art = background + buddy;
 
+// Clip the artwork to a w-wide shape with corner radius r, centred on the canvas.
+const tile = (w, r) => {
+  const o = (1024 - w) / 2;
+  return svg(`<clipPath id="tile"><rect width="1024" height="1024" rx="${(r * 1024) / w}"/></clipPath>
+  <g transform="translate(${o} ${o}) scale(${w / 1024})"><g clip-path="url(#tile)">${art}</g></g>`);
+};
 
-// Tumbler Pals, refined: a soft floor shadow, sparkles, a larger face, and charms sized to read at Dock size.
-const sparkle = (x, y, r, c = "#fff") => `<path d="M ${x} ${y - r} Q ${x + r * .18} ${y - r * .18} ${x + r} ${y} Q ${x + r * .18} ${y + r * .18} ${x} ${y + r} Q ${x - r * .18} ${y + r * .18} ${x - r} ${y} Q ${x - r * .18} ${y - r * .18} ${x} ${y - r} Z" fill="${c}"/>`;
-const pals = ({ id, bg, tumb, charms }) => `
-  <defs><linearGradient id="bg${id}" x1="0" y1="0" x2="1" y2="1">${bg.map((c, k) => `<stop offset="${k / (bg.length - 1)}" stop-color="${c}"/>`).join("")}</linearGradient>
-  <radialGradient id="sh${id}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#3a4a6a" stop-opacity=".22"/><stop offset="1" stop-color="#3a4a6a" stop-opacity="0"/></radialGradient></defs>
-  <rect ${TILE} fill="url(#bg${id})"/>
-  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="3"/>
-  ${sparkle(236, 250, 30)}${sparkle(800, 236, 20)}${sparkle(214, 520, 14)}${sparkle(820, 860, 16)}
-  <circle cx="300" cy="190" r="9" fill="#fff" opacity=".8"/><circle cx="196" cy="760" r="12" fill="#fff" opacity=".7"/>
-  <ellipse cx="464" cy="864" rx="190" ry="26" fill="url(#sh${id})"/>
-  ${tumbler({ ...tumb, x: -48 })}
-  ${charms}`;
-
-const appIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${pals({
-  id: "a",
-  bg: ["#dff6ff", "#a9ecf7", "#c7f7e2"],
-  tumb: { body: "#8ef0ff", body2: "#38bfdc", lid: "#d7c6ff", lidShade: "#b49bf5", straw: "#ff8fb4", band: "#ffffff" },
-  charms: `${ring(712, 548, 40)}${charmBear(718, 684, 1.3)}${ring(636, 668, 70, 0.85)}${charmDrop(630, 812, 0.95, "#e9fbff", "#55DDF2")}`,
-})}</svg>`;
+// macOS grid: an 824 tile at (100, 100) with 186 corners.
+const appIcon = tile(824, 186);
 
 const trayTemplate = (size) => `
 <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 44 44">
@@ -109,15 +92,87 @@ const trayColor = (size) => `
   <ellipse cx="13.2" cy="18" rx="1.6" ry="3.2" transform="rotate(20 13.2 18)" fill="#fff" fill-opacity="0.55"/>
 </svg>`;
 
-function render(svg, file, width) {
-  const png = new Resvg(svg, { fitTo: { mode: "width", value: width } }).render().asPng();
+const raster = (source, width) =>
+  new Resvg(source, { fitTo: { mode: "width", value: width }, font: { loadSystemFonts: false } }).render();
+
+function write(file, data) {
   mkdirSync(dirname(out(file)), { recursive: true });
-  writeFileSync(out(file), png);
+  writeFileSync(out(file), data);
   console.log("wrote", file);
 }
+const render = (source, file, width) => write(file, raster(source, width).asPng());
 
-render(appIcon, "src-tauri/icons/app-icon.png", 1024);
-render(trayTemplate(44), "src-tauri/icons/tray-template.png", 44);
-render(trayColor(32), "src-tauri/icons/tray.png", 32);
-render(appIcon, "public/minums.png", 256);
-writeFileSync(out("public/minums.svg"), appIcon.trim());
+// App Store Connect rejects icons with an alpha channel, so write RGB, not RGBA.
+function opaquePng(source, w) {
+  const { pixels } = raster(source, w);
+  const raw = Buffer.alloc(w * (w * 3 + 1));
+  for (let y = 0, o = 0; y < w; y++) {
+    raw[o++] = 0; // no row filter
+    for (let x = 0; x < w; x++) for (let k = 0; k < 3; k++) raw[o++] = pixels[(y * w + x) * 4 + k];
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const len = Buffer.alloc(4);
+    const crc = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(w, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([signature, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+function desktopAndWeb() {
+  render(appIcon, "src-tauri/icons/app-icon.png", 1024);
+  render(trayTemplate(44), "src-tauri/icons/tray-template.png", 44);
+  render(trayColor(32), "src-tauri/icons/tray.png", 32);
+  for (const dir of ["public", "website/public"]) {
+    render(appIcon, `${dir}/minums.png`, 256);
+    write(`${dir}/minums.svg`, appIcon);
+  }
+}
+
+// iOS wants a full, opaque square: the system rounds the corners itself.
+function ios() {
+  const dir = "src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset";
+  if (!existsSync(out(dir))) return console.log("skipped iOS (run `tauri ios init` first)");
+  const { images } = JSON.parse(readFileSync(out(`${dir}/Contents.json`), "utf8"));
+  for (const { size, scale, filename } of images)
+    write(`${dir}/${filename}`, opaquePng(svg(art), Math.round(parseFloat(size) * parseFloat(scale))));
+}
+
+function android() {
+  const res = "src-tauri/gen/android/app/src/main/res";
+  if (!existsSync(out(res))) return console.log("skipped Android (run `tauri android init` first)");
+  // An adaptive layer is 108dp but only its central 72dp shows, so shrink by 2/3.
+  const layer = (body) => svg(`<g transform="translate(170.667 170.667) scale(.666667)">${body}</g>`);
+  for (const [density, k] of Object.entries({ mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 })) {
+    const dir = `${res}/mipmap-${density}`;
+    render(svg(background), `${dir}/ic_launcher_background.png`, 108 * k);
+    render(layer(buddy), `${dir}/ic_launcher_foreground.png`, 108 * k);
+    render(layer(buddyMono), `${dir}/ic_launcher_monochrome.png`, 108 * k);
+    // Android 7 and older have no adaptive icons.
+    render(tile(960, 200), `${dir}/ic_launcher.png`, 48 * k);
+    render(tile(960, 480), `${dir}/ic_launcher_round.png`, 48 * k);
+  }
+  const adaptive = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+`;
+  write(`${res}/mipmap-anydpi-v26/ic_launcher.xml`, adaptive);
+  write(`${res}/mipmap-anydpi-v26/ic_launcher_round.xml`, adaptive);
+}
+
+if (process.argv.includes("--mobile")) {
+  ios();
+  android();
+} else {
+  desktopAndWeb();
+}

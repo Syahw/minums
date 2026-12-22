@@ -15,6 +15,7 @@
   --text-2: rgba(226, 234, 242, 0.64);
   --text-3: rgba(226, 234, 242, 0.38);
   --aqua: #5ad8ff;
+  --mystery: #c4b1ff;
   --blue: #3d8bff;
   --mint: #5eead4;
   --warm: #ffb36b;
@@ -39,6 +40,7 @@
   --text-2: rgba(12, 17, 23, 0.6);
   --text-3: rgba(12, 17, 23, 0.4);
   --aqua: #0aa5e0;
+  --mystery: #7552d6;
   --blue: #2563eb;
   --mint: #0d9488;
   --warm: #ea7c1c;
@@ -90,6 +92,13 @@ body {
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
+}
+
+/* Mobile shell: full-screen opaque surface matching the active theme. */
+html[data-mobile],
+html[data-mobile] body,
+html[data-mobile] #root {
+  background: var(--surface);
 }
 
 /* Browser preview (npm run dev): a soft "desktop" so the island has context. */
@@ -223,6 +232,42 @@ input {
 [data-theme="light"] .island-shell .chip[data-accent="true"]:hover {
   background: linear-gradient(180deg, #1d8fd6, var(--blue));
   color: #ffffff;
+}
+
+/* Hold to pour: the button fills as the bottle empties. */
+.pour-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: color-mix(in srgb, var(--aqua) 38%, transparent);
+}
+.pour[data-holding="true"] {
+  transform: scale(0.98);
+  box-shadow: inset 0 0 0 1.5px var(--aqua);
+}
+
+.drink-swatch {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.drink-swatch > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+}
+.drink-swatch:hover {
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+.drink-swatch:active {
+  transform: scale(0.92);
+}
+.drink-swatch[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--aqua);
 }
 
 .ghost {
@@ -421,5 +466,17 @@ html[data-studio][data-web] body {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* Recording a share clip: fills over the clip's length. */
+.share-progress {
+  background: var(--aqua);
+  transform-origin: 0 50%;
+  animation: share-progress linear both;
+}
+@keyframes share-progress {
+  from {
+    transform: scaleX(0);
   }
 }

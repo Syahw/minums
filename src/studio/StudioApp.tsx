@@ -4,7 +4,8 @@ import { GlbError, inspectGlb } from "../bottle3d/glb";
 import { useTheme } from "../hooks/useTheme";
 import { getBackend } from "../lib/backend";
 import type { Snapshot } from "../lib/types";
-import { BottleIcon, ScanIcon, SparkleIcon, UploadIcon } from "../components/ui/Icons";
+import { setWaterSounds } from "../lib/waterSound";
+import { BottleIcon, ScanIcon, ShareIcon, SparkleIcon, UploadIcon } from "../components/ui/Icons";
 import { loadSets, useScan } from "../scanner/session";
 import { initRecon } from "./recon";
 import { BottleList } from "./BottleList";
@@ -12,6 +13,7 @@ import { CharmPanel } from "./charms/CharmPanel";
 import { isDirty, getCharms, setSeenSink, syncStatus, syncUnlocks, tryOn } from "./charms/store";
 import { SidePanel } from "./SidePanel";
 import { addImported, markCharmsSeen, notify, setStudio, syncBottles, useStudio } from "./state";
+import { ShareView } from "./share/ShareView";
 import { ViewerStage } from "./ViewerStage";
 
 const ScanView = lazy(() => import("./scan/ScanView").then((m) => ({ default: m.ScanView })));
@@ -21,6 +23,8 @@ export function StudioApp() {
   const mode = useStudio((s) => s.mode);
   const scanPhotos = useScan((s) => (s.step === "saved" ? 0 : s.photos.length));
   useTheme(snap?.settings.theme);
+  const sounds = snap?.settings.waterSounds ?? false;
+  useEffect(() => setWaterSounds(sounds), [sounds]);
 
   const sets = useScan((s) => s.sets);
   useEffect(() => {
@@ -29,7 +33,9 @@ export function StudioApp() {
   }, []);
   // Saved bottles come with every snapshot (so drinks logged elsewhere show up live).
   useEffect(() => {
-    if (snap) syncBottles(snap.bottles, snap.activeBottleId, sets);
+    if (!snap) return;
+    setStudio({ snap });
+    syncBottles(snap.bottles, snap.activeBottleId, sets);
   }, [snap, sets]);
   // Charms are earned with achievements.
   useEffect(() => {
@@ -120,11 +126,19 @@ export function StudioApp() {
                 Done
               </button>
             )}
+            {mode === "share" && (
+              <button className="chip h-[30px]" data-accent="true" onClick={() => setStudio({ mode: "view" })}>
+                Done
+              </button>
+            )}
             {mode === "view" && (
               <>
                 <ImportButton />
                 <button className="ghost" onClick={() => setStudio({ mode: "charms" })} title="Colours, finishes, stickers and charms">
                   <SparkleIcon size={14} /> Customise
+                </button>
+                <button className="ghost" onClick={() => setStudio({ mode: "share" })} title="A picture or short clip of your bottle to share">
+                  <ShareIcon size={14} /> Share
                 </button>
                 <button className="chip ml-1 h-[30px]" data-accent="true" onClick={() => setStudio({ mode: "scan" })}>
                   <ScanIcon size={15} /> {scanPhotos > 0 ? `Resume scan · ${scanPhotos}` : "Scan a bottle"}
@@ -135,7 +149,9 @@ export function StudioApp() {
         </header>
         <div className="flex min-h-0 flex-1">
           <BottleList />
-          {mode !== "scan" ? (
+          {mode === "share" ? (
+            <ShareView />
+          ) : mode !== "scan" ? (
             <>
               <ViewerStage />
               {mode === "charms" ? <CharmPanel /> : <SidePanel />}

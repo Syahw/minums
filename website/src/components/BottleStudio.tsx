@@ -7,7 +7,7 @@ import {
   type CharmCategory,
   type StudioMode,
 } from "../data/content";
-import type { HeroCharmId } from "./HeroBottle3D";
+import type { HeroCharmId } from "./heroBottle";
 
 interface BottleStudioProps {
   onTryCharm?: (id: HeroCharmId) => void;
@@ -108,8 +108,8 @@ export function BottleStudio({ onTryCharm }: BottleStudioProps) {
               <span className="h-2.5 w-2.5 rounded-full bg-black/15" />
               <span className="h-2.5 w-2.5 rounded-full bg-black/15" />
             </div>
-            <span className="text-[11.5px] font-medium text-fg-3">
-              Minums — Bottle Studio · {mode.label}
+            <span className="truncate px-2 text-[11.5px] font-medium text-fg-3">
+              <span className="hidden sm:inline">Minums — </span>Bottle Studio · {mode.label}
             </span>
             <span className="w-10" aria-hidden="true" />
           </div>
@@ -197,7 +197,7 @@ export function BottleStudio({ onTryCharm }: BottleStudioProps) {
           {/* Sky Friends Collection Callout */}
           <div className="mt-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-400/25 bg-gradient-to-r from-[#fffdf7] via-white to-[#f0fbff] px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
             <div className="flex items-center gap-3">
-              <div className="flex -space-x-2">
+              <div className="flex shrink-0 -space-x-2">
                 {["cloudy", "little_sun", "starry"].map((id) => (
                   <img
                     key={id}

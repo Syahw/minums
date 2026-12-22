@@ -5,6 +5,7 @@ import { cocoa, frog, penguin } from "./critters";
 import { droplet } from "./droplet";
 import type { CharmArt } from "./kit";
 import { moonlight } from "./moonlight";
+import { cactus, donut, duck, ghost, mushroom, whale } from "./mystery";
 import { littleSun, rainbow, starry } from "./sky";
 import { teddy } from "./teddy";
 
@@ -21,6 +22,12 @@ export const ART: Record<string, () => CharmArt> = {
   penguin,
   cocoa,
   rainbow,
+  whale,
+  mushroom,
+  donut,
+  cactus,
+  ghost,
+  duck,
   bow,
   tassel,
   carabiner,

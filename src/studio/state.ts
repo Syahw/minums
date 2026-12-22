@@ -14,7 +14,7 @@ import type { Profile } from "../bottle3d/profile";
 import { cavityOf, outlineOf, sampleById, SAMPLES } from "../bottle3d/samples";
 import type { ViewerState } from "../components/bottle/BottleViewer";
 import { getBackend } from "../lib/backend";
-import type { Bottle, CharmSet } from "../lib/types";
+import type { Bottle, CharmSet, DrinkType, Settings, Snapshot } from "../lib/types";
 import { loadSets } from "../scanner/session";
 import { getScanStorage, PREVIEW_PROVIDER, type ModelInfo, type ScanSummary } from "../scanner/storage";
 
@@ -31,6 +31,8 @@ export interface StudioBottle {
   source: ModelSource;
   capacityMl: number;
   currentMl: number;
+  drinkType: DrinkType;
+  ice: boolean;
   heightCm: number | null;
   outline: Profile;
   cavity: Profile;
@@ -53,15 +55,19 @@ export interface StudioBottle {
 
 export interface StudioState {
   /**
-   * The viewer, the viewer with charm editing, or the scanner (which replaces
-   * the viewer so only one of them holds the GPU).
+   * The viewer, the viewer with charm editing, or the scanner or share card
+   * (which replace the viewer so only one of them holds the GPU).
    */
-  mode: "view" | "charms" | "scan";
+  mode: "view" | "charms" | "scan" | "share";
   bottles: StudioBottle[];
   selectedId: string;
   seeThrough: boolean;
   autoRotate: boolean;
   viewer: ViewerState;
+  /** Everything about today (for the companion), once it has arrived. */
+  snap: Snapshot | null;
+  /** Being poured from the selected bottle: how much so far, and whether it's still going. */
+  pour: { ml: number; holding: boolean };
   notice: { id: number; text: string; tone: "info" | "error" } | null;
 }
 
@@ -76,6 +82,8 @@ const demo = (): StudioBottle[] =>
     capacityMl: s.capacityMl,
     // Start each sample at a different level so the gallery reads at a glance.
     currentMl: Math.round(s.capacityMl * [0.68, 0.42, 0.9][i % 3]),
+    drinkType: "water",
+    ice: false,
     heightCm: s.heightCm,
     outline: outlineOf(s),
     cavity: cavityOf(s),
@@ -89,6 +97,8 @@ let state: StudioState = {
   seeThrough: true,
   autoRotate: false,
   viewer: { status: "loading" },
+  snap: null,
+  pour: { ml: 0, holding: false },
   notice: null,
 };
 const listeners = new Set<() => void>();
@@ -189,6 +199,8 @@ export function syncBottles(saved: Bottle[], activeId: number | null, sets: Scan
         source,
         capacityMl: b.capacityMl,
         currentMl: pendingContents.has(b.id) ? (prev?.currentMl ?? b.currentMl) : b.currentMl,
+        drinkType: b.drinkType,
+        ice: b.ice,
         heightCm: design?.heightCm ?? null,
         outline: keepShape && prev?.outline.length ? prev.outline : design ? outlineOf(design) : (b.profile?.outline ?? []),
         cavity: keepShape && prev?.cavity.length ? prev.cavity : design ? cavityOf(design) : (b.profile?.cavity ?? []),
@@ -285,6 +297,20 @@ export function setContents(ml: number) {
   );
 }
 
+/** Change what the bottle holds. Drinks taken from it are logged as that. */
+export function setDrink(patch: { drinkType?: DrinkType; ice?: boolean }) {
+  const b = selected();
+  if (b.dbId != null) return void backendCall((be) => be.updateBottle(b.dbId as number, patch));
+  updateBottle(b.id, patch);
+}
+
+export async function changeSettings(patch: Partial<Settings>) {
+  const settings = state.snap?.settings;
+  if (settings) await backendCall((be) => be.updateSettings({ ...settings, ...patch }));
+}
+
+export const setPet = (pet: Settings["pet"]) => changeSettings({ pet });
+
 export function setCapacity(ml: number) {
   const b = selected();
   const capacityMl = Math.max(50, Math.min(5000, Math.round(ml)));
@@ -297,13 +323,21 @@ export function setCapacity(ml: number) {
 
 // ── saving, naming, removing ────────────────────────────────────────────
 
+/** Select a bottle that was just saved: now if its snapshot is already here, otherwise when it arrives. */
+function selectSaved(dbId: number) {
+  const b = state.bottles.find((x) => x.dbId === dbId);
+  if (b) setStudio({ selectedId: b.id });
+  else selectWhenSaved = (x) => x.id === dbId;
+}
+
 /** Keep a sample design (with its current demo contents) as one of your bottles. */
 export async function keepSample(b: StudioBottle) {
   if (b.source.kind !== "sample") return;
   const sampleId = b.source.id;
   const made = await backendCall((be) => be.createBottle({ name: b.name, sampleId, capacityMl: b.capacityMl, currentMl: b.currentMl }));
   if (made) {
-    selectWhenSaved = (x) => x.id === made.id;
+    selectSaved(made.id);
+    if (b.drinkType !== "water" || b.ice) await backendCall((be) => be.updateBottle(made.id, { drinkType: b.drinkType, ice: b.ice }));
     await keepCharms(b, made.id);
     notify(`“${made.name}” is now one of your bottles.`);
   }
@@ -315,9 +349,9 @@ export async function keepImport(b: StudioBottle) {
   const bytes = b.importBytes;
   const made = await backendCall((be) => be.importBottle(b.name, bytes));
   if (!made) return;
-  selectWhenSaved = (x) => x.id === made.id;
+  selectSaved(made.id);
   // The contents and capacity chosen in the preview carry over.
-  await backendCall((be) => be.updateBottle(made.id, { capacityMl: b.capacityMl, currentMl: b.currentMl }));
+  await backendCall((be) => be.updateBottle(made.id, { capacityMl: b.capacityMl, currentMl: b.currentMl, drinkType: b.drinkType, ice: b.ice }));
   await keepCharms(b, made.id);
   setStudio((s) => ({ bottles: s.bottles.filter((x) => x.id !== b.id) }));
   notify(`“${made.name}” is now one of your bottles.`);
@@ -374,6 +408,8 @@ export function addImported(name: string, bytes: ArrayBuffer) {
         source: { kind: "glb", bytes, name },
         capacityMl,
         currentMl: Math.round(capacityMl * 0.6),
+        drinkType: "water",
+        ice: false,
         heightCm: null,
         outline: [],
         cavity: [],

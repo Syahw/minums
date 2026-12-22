@@ -29,7 +29,7 @@ export function Features() {
         </div>
 
         {/* Asymmetric Bento Grid */}
-        <div className="mt-12 grid gap-4 lg:grid-cols-12">
+        <div className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Card 1: Smart Rhythm / Active Hours (Wide) */}
           <div className="surface-card flex flex-col justify-between rounded-[22px] p-6 sm:p-7 lg:col-span-7">
             <div>
@@ -47,19 +47,20 @@ export function Features() {
 
             {/* Micro-UI Active Window Bar */}
             <div className="mt-6 rounded-2xl border border-line bg-bg-soft p-3.5">
-              <div className="flex items-center justify-between text-[11px] font-medium text-fg-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-medium whitespace-nowrap text-fg-3">
                 <span className="inline-flex items-center gap-1">
                   <Moon className="h-3 w-3" /> Quiet hours
                 </span>
                 <span className="tabular font-semibold text-fg-2">09:00 – 21:00 active</span>
-                <span>Away-aware</span>
+                <span className="hidden sm:inline">Away-aware</span>
               </div>
               <div className="mt-2.5 flex h-7 items-center gap-1.5 rounded-full bg-white p-1 ring-1 ring-black/[0.06]">
                 <div className="flex h-full flex-[2] items-center justify-center rounded-full bg-surface-3 text-[10.5px] font-medium text-fg-3">
                   Quiet
                 </div>
-                <div className="flex h-full flex-[5] items-center justify-center rounded-full bg-gradient-to-r from-[#55ddf2] to-[#0aa5e0] text-[11px] font-semibold text-white shadow-xs">
-                  Gentle nudges every 45m
+                <div className="flex h-full flex-[5] items-center justify-center whitespace-nowrap rounded-full bg-gradient-to-r from-[#55ddf2] to-[#0aa5e0] text-[11px] font-semibold text-white shadow-xs">
+                  <span className="hidden sm:inline">Gentle nudges every&nbsp;</span>
+                  <span className="sm:hidden">Nudge every&nbsp;</span>45m
                 </div>
                 <div className="flex h-full flex-[2] items-center justify-center rounded-full bg-surface-3 text-[10.5px] font-medium text-fg-3">
                   Sleep
@@ -110,13 +111,13 @@ export function Features() {
               </p>
             </div>
 
-            <div className="mt-6 flex items-center justify-between rounded-2xl border border-line bg-bg-soft px-4 py-3">
-              <div className="flex items-center gap-2.5">
+            <div className="mt-6 flex items-center justify-between gap-2 rounded-2xl border border-line bg-bg-soft px-3 py-3 whitespace-nowrap sm:px-4">
+              <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
                 <span className="inline-flex h-7 items-center rounded-full bg-gradient-to-b from-[#1b9ee6] to-[#1d6ee8] px-3 text-[12px] font-semibold text-white">
                   +200 ml
                 </span>
                 <span className="tabular text-[12.5px] font-medium text-fg-2">
-                  1,400 / 2,000 ml
+                  1,400<span className="hidden min-[360px]:inline"> / 2,000</span> ml
                 </span>
               </div>
               <span className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2.5 py-1 text-[11.5px] font-medium text-fg-2">

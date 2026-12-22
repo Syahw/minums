@@ -9,6 +9,9 @@ import type { ModelSource } from "../../bottle3d/model";
 import type { Profile } from "../../bottle3d/profile";
 import { cavityOf, outlineOf, sampleById } from "../../bottle3d/samples";
 import { getBackend } from "../../lib/backend";
+import type { Cheer } from "../../hooks/usePet";
+import type { BottleMood } from "../../lib/mood";
+import type { PetState } from "../../lib/pet";
 import type { Bottle } from "../../lib/types";
 import { BottleSilhouette } from "../bottle/BottleSilhouette";
 import type { CharmProps, ViewerState } from "../bottle/BottleViewer";
@@ -64,8 +67,18 @@ function useSource(b: Bottle): ModelSource {
   }, [key]);
 }
 
-export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean }) {
-  const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
+interface Props {
+  bottle: Bottle;
+  use3d: boolean;
+  pet: PetState | null;
+  mood: BottleMood;
+  cheer: Cheer | null;
+  /** Being poured from it right now: how much so far, and whether it's still going. */
+  pour: { ml: number; holding: boolean };
+}
+
+export function ActiveBottle({ bottle, use3d, pet, mood, cheer, pour }: Props) {
+  const fill = bottle.capacityMl ? Math.max(0, bottle.currentMl - pour.ml) / bottle.capacityMl : 0;
   const shape = shapeOf(bottle);
   const source = useSource(bottle);
   const charms = useCharms(bottle);
@@ -75,7 +88,7 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
   const failed = state.status === "error";
 
   const flat = shape ? (
-    <BottleSilhouette outline={shape.outline} cavity={shape.cavity} fill={fill} width={W * 0.62} height={H} tint={shape.tint} />
+    <BottleSilhouette outline={shape.outline} cavity={shape.cavity} fill={fill} width={W * 0.62} height={H} tint={shape.tint} drink={bottle.drinkType} />
   ) : (
     // A model that hasn't been measured yet (open it once in the Studio).
     <WaterGlass ratio={fill} pourKey={0} width={W} />
@@ -95,6 +108,14 @@ export function ActiveBottle({ bottle, use3d }: { bottle: Bottle; use3d: boolean
         <BottleViewer
           source={source}
           fill={fill}
+          drink={bottle.drinkType}
+          ice={bottle.ice}
+          pet={pet}
+          mood={mood}
+          cheer={cheer}
+          // It falls over the whole dashboard instead.
+          confetti={false}
+          pouring={pour.holding}
           seeThrough
           autoRotate={false}
           pan={false}

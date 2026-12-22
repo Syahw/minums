@@ -2,6 +2,7 @@
 // island's presentation state. Components read with `useStore(selector)`.
 
 import { useSyncExternalStore } from "react";
+import { charmById, isMystery } from "../charms/catalog";
 import type { Backend } from "./backend";
 import type { DailySummary, LoggedPayload, ReminderPayload, Snapshot, UpdateEvent, UpdateInfo } from "./types";
 
@@ -32,6 +33,10 @@ export interface UIState {
   logged: LoggedPayload | null;
   /** Bumped on every log so views can replay their animation. */
   loggedKey: number;
+  /** Bumped when the goal is reached with the dashboard open: confetti. */
+  partyKey: number;
+  /** Bumped when the island shows that the goal was reached: rings spread from it. */
+  rippleKey: number;
   summary: DailySummary | null;
   toast: Toast | null;
   update: UpdateUI;
@@ -45,6 +50,8 @@ let state: UIState = {
   reminder: null,
   logged: null,
   loggedKey: 0,
+  partyKey: 0,
+  rippleKey: 0,
   summary: null,
   toast: null,
   update: { state: "idle" },
@@ -137,8 +144,13 @@ export function onReminder(r: ReminderPayload) {
 export function onLogged(p: LoggedPayload) {
   setState((s) => ({ logged: p, loggedKey: s.loggedKey + 1, reminder: null }));
   if (state.mode === "dashboard") {
-    if (p.goalReached) showToast("Goal reached — beautifully done 🎉");
-    else if (p.unlocked.length) showToast("Achievement unlocked", p.unlocked[0]);
+    if (p.goalReached) setState((s) => ({ partyKey: s.partyKey + 1 }));
+    const charm = (p.charms ?? []).map(charmById).find((c) => c);
+    const news: [string, string?][] = [];
+    if (p.goalReached) news.push(["Goal reached — beautifully done 🎉"]);
+    else if (p.unlocked.length) news.push(["Achievement unlocked", p.unlocked[0]]);
+    if (charm) news.push([`${isMystery(charm) ? "Mystery charm revealed" : "New charm"}: ${charm.name}`]);
+    news.forEach((n, i) => (i ? window.setTimeout(() => showToast(...n), 2400) : showToast(...n)));
   } else {
     setMode("logged");
   }

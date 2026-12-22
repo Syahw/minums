@@ -4,7 +4,7 @@ export const REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
-export const FALLBACK_VERSION = "0.1.5";
+export const FALLBACK_VERSION = "0.1.6";
 
 export type IslandStateId = "compact" | "reminder" | "logged" | "today";
 

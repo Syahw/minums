@@ -104,7 +104,7 @@ export function ProductShowcase() {
 
         {/* Island state switcher + Light/Dark Mode toggle */}
         <div className="mt-9 flex flex-wrap items-center justify-center gap-2">
-          <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-line bg-bg-soft p-1">
+          <div className="inline-flex items-center justify-center sm:gap-1 rounded-full border border-line bg-bg-soft p-1">
             {ISLAND_STATES.map((state) => {
               const selected = state.id === islandState;
               return (
@@ -116,7 +116,7 @@ export function ProductShowcase() {
                     setStatusMessage(null);
                     setIslandState(state.id);
                   }}
-                  className={`relative rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors sm:px-4 sm:text-[13px] ${
+                  className={`relative rounded-full px-2 py-1.5 text-[11.5px] whitespace-nowrap min-[360px]:px-2.5 min-[360px]:text-[12.5px] font-medium transition-colors sm:px-4 sm:text-[13px] ${
                     selected ? "text-white" : "text-fg-2 hover:text-fg"
                   }`}
                 >
@@ -900,7 +900,7 @@ export function ProductShowcase() {
           </div>
         </div>
 
-        <div className="mt-10 grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+        <div className="mt-10 grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <div className="lg:col-span-5">
             <AnimatePresence mode="wait">
               <motion.div

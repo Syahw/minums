@@ -80,6 +80,12 @@ export const DropIcon = (p: P) => <Icon {...p}><path d="M12 2.7s-6.5 7-6.5 11.8a
 export const SparkleIcon = (p: P) => (
   <Icon {...p}><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2" /></Icon>
 );
+export const IceIcon = (p: P) => (
+  <Icon {...p}><path d="M12 3 4.5 7v9.5L12 21l7.5-4.5V7L12 3ZM4.5 7l7.5 4.3L19.5 7M12 11.3V21" /></Icon>
+);
+export const PourIcon = (p: P) => (
+  <Icon {...p}><path d="M3 9.5 12.5 4l4.5 7.8-9.5 5.5L3 9.5ZM14.8 7.8l3-1.8M20 14s-1.8 2-1.8 3.4a1.8 1.8 0 0 0 3.6 0C21.8 16 20 14 20 14Z" /></Icon>
+);
 export const LockIcon = (p: P) => <Icon {...p}><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>;
 export const PencilIcon = (p: P) => <Icon {...p}><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" /></Icon>;
 export const CopyIcon = (p: P) => <Icon {...p}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></Icon>;
@@ -145,3 +151,7 @@ export const AlertIcon = (p: P) => (
     <path d="M12 9.5v4M12 17h.01" />
   </Icon>
 );
+export const SoundIcon = (p: P) => <Icon {...p}><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11" /></Icon>;
+export const SoundOffIcon = (p: P) => <Icon {...p}><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="m16 9.5 5 5M21 9.5l-5 5" /></Icon>;
+export const ShareIcon = (p: P) => <Icon {...p}><path d="M12 15V4M8 7.5 12 3.5l4 4" /><path d="M7 11H5.5v9h13v-9H17" /></Icon>;
+export const FilmIcon = (p: P) => <Icon {...p}><rect x="3.5" y="6" width="12" height="12" rx="2.5" /><path d="m15.5 11 5-3v8l-5-3" /></Icon>;

@@ -107,7 +107,7 @@ export function Navbar() {
       </div>
 
       {open && (
-        <div className="glass-pill mx-auto mt-2 max-w-6xl rounded-2xl p-4 md:hidden">
+        <div className="glass-pill mx-auto mt-2 max-w-6xl rounded-2xl p-4 md:hidden" style={{ background: "rgba(255, 255, 255, 0.96)" }}>
           <nav className="flex flex-col gap-1" aria-label="Mobile">
             {NAV_LINKS.map((link) => {
               const active = activeId === link.id;

@@ -1,12 +1,19 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
+import { useCheer, usePet } from "../../hooks/usePet";
+import { useMood } from "../../hooks/useMood";
+import { type Pour, usePour } from "../../hooks/usePour";
 import { useNow } from "../../hooks/useNow";
 import { fmtIn, fmtMl, fmtTime, fmtWhen, pct, weekdayInitial } from "../../lib/format";
 import { call, getState, useStore } from "../../lib/store";
-import type { Bottle, Snapshot } from "../../lib/types";
+import { MAX_POUR } from "../../lib/pour";
+import type { Bottle, DrinkType, Snapshot } from "../../lib/types";
+import { drinkStyle } from "../../look/drinks";
+import { DrinkPicker } from "../drink/DrinkPicker";
+import { PourButton } from "../drink/PourButton";
 import { Ring } from "../island/SummaryView";
 import { Segmented } from "../ui/Controls";
-import { BellIcon, BellOffIcon, BottleIcon, DropIcon, ExpandIcon, FlameIcon, MoonIcon, PauseIcon, PlusIcon, SnoozeIcon, UndoIcon, XIcon } from "../ui/Icons";
+import { BellIcon, BellOffIcon, BottleIcon, DropIcon, ExpandIcon, FlameIcon, MoonIcon, PauseIcon, PlusIcon, SnoozeIcon, SoundIcon, SoundOffIcon, UndoIcon, XIcon } from "../ui/Icons";
 import { WaterGlass } from "../ui/WaterGlass";
 import { ActiveBottle } from "./ActiveBottle";
 import { Timeline } from "./Timeline";
@@ -15,10 +22,23 @@ export function TodayTab() {
   const snap = useStore((s) => s.snapshot);
   const loggedKey = useStore((s) => s.loggedKey);
   if (!snap) return null;
+  return <Today snap={snap} pourKey={loggedKey} />;
+}
+
+function Today({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
+  const bottle = activeBottle(snap);
+  // Where the next drinks come from. Resets to the bottle each time the dashboard opens.
+  const [preferBottle, setPreferBottle] = useState(true);
+  const fromBottle = !!bottle && preferBottle;
+  // What they are, when they aren't from the bottle.
+  const [other, setOther] = useState<DrinkType>("water");
+  const add = (ml: number) => void call((b) => b.logDrink(ml, fromBottle ? bottle.drinkType : other, fromBottle));
+  const max = fromBottle ? Math.min(MAX_POUR, bottle.currentMl) : MAX_POUR;
+  const pour = usePour({ max, onPour: add, from: fromBottle ? bottle.id : "other", actual: snap.today.totalMl });
   return (
     <div className="flex flex-col gap-3">
-      <Hero snap={snap} pourKey={loggedKey} />
-      <QuickAdd bottle={activeBottle(snap)} />
+      <Hero snap={snap} pourKey={pourKey} pour={pour} fromBottle={fromBottle} />
+      <QuickAdd bottle={bottle} fromBottle={fromBottle} setFromBottle={setPreferBottle} other={other} setOther={setOther} add={add} pour={pour} max={max} />
       <ReminderCard snap={snap} />
       <Timeline snap={snap} />
       <WeekStreak snap={snap} />
@@ -29,19 +49,25 @@ export function TodayTab() {
 
 export const activeBottle = (snap: Snapshot) => snap.bottles.find((b) => b.id === snap.activeBottleId) ?? null;
 
-function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
+const NOT_POURING = { ml: 0, holding: false };
+
+function Hero({ snap, pourKey, pour, fromBottle }: { snap: Snapshot; pourKey: number; pour: Pour; fromBottle: boolean }) {
+  const pet = usePet(snap);
+  const mood = useMood(snap);
+  const cheer = useCheer(snap);
   const { totalMl, goalMl } = snap.today;
   const remaining = Math.max(0, goalMl - totalMl);
   const done = totalMl >= goalMl;
   const bottle = activeBottle(snap);
   return (
     <section className="flex items-center gap-5 px-1 pt-1">
-      <div className="pl-4">
+      <div className="relative pl-4">
+        {bottle && snap.settings.bottle3d && <MuteButton sounds={snap.settings.waterSounds} />}
         {bottle ? (
           // Not a button: in 3D, dragging turns the bottle. The Studio opens from the bottle line.
-          <ActiveBottle bottle={bottle} use3d={snap.settings.bottle3d} />
+          <ActiveBottle bottle={bottle} use3d={snap.settings.bottle3d} pet={pet} mood={mood} cheer={cheer} pour={fromBottle ? pour : NOT_POURING} />
         ) : (
-          <WaterGlass ratio={totalMl / goalMl} pourKey={pourKey} width={100} />
+          <WaterGlass ratio={(totalMl + pour.ml) / goalMl} pourKey={pourKey} width={100} />
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -71,7 +97,7 @@ function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
           <span className="text-fg-2 num text-[12px]">{done ? "Goal reached 🎉" : `${fmtMl(remaining)} ml to go`}</span>
           {bottle && <Ring value={totalMl / goalMl} size={16} stroke={2.6} done={done} />}
         </div>
-        {bottle && <BottleLine bottle={bottle} />}
+        {bottle && <BottleLine bottle={bottle} left={bottle.currentMl - (fromBottle ? pour.ml : 0)} canOpenStudio={snap.capabilities.island} />}
         {snap.streak.current > 0 && (
           <div className="text-fg-2 num mt-2 flex items-center gap-1 text-[12px]">
             <FlameIcon size={13} className="text-warm" />
@@ -83,15 +109,30 @@ function Hero({ snap, pourKey }: { snap: Snapshot; pourKey: number }) {
   );
 }
 
+/** Mute the water, tucked in beside the bottle. */
+function MuteButton({ sounds }: { sounds: boolean }) {
+  return (
+    <button
+      className="icon-btn absolute! bottom-0 -left-1 z-10 h-6! w-6!"
+      onClick={() => void call((b) => b.updateSettings({ ...getState().snapshot!.settings, waterSounds: !sounds }))}
+      title={sounds ? "Mute the water" : "Turn the water's sounds on"}
+      aria-label="Water sounds"
+      aria-pressed={sounds}
+    >
+      {sounds ? <SoundIcon size={12} /> : <SoundOffIcon size={12} />}
+    </button>
+  );
+}
+
 /** The bottle in use: what's left, and Refill (which never changes intake). */
-function BottleLine({ bottle }: { bottle: Bottle }) {
+function BottleLine({ bottle, left, canOpenStudio }: { bottle: Bottle; left: number; canOpenStudio: boolean }) {
   const full = bottle.currentMl >= bottle.capacityMl;
   const empty = bottle.currentMl <= 0;
   return (
     <div className="mt-2.5 flex items-center gap-1.5">
       <BottleIcon size={13} className="text-fg-3 shrink-0" />
       <span className="text-fg-2 num min-w-0 truncate text-[12px]" title={bottle.name}>
-        <span className="text-fg font-medium">{fmtMl(bottle.currentMl)}</span> of {fmtMl(bottle.capacityMl)} ml left
+        <span className="text-fg font-medium">{fmtMl(left)}</span> of {fmtMl(bottle.capacityMl)} ml left
       </span>
       <button
         className="ghost h-6! px-2! shrink-0"
@@ -102,25 +143,35 @@ function BottleLine({ bottle }: { bottle: Bottle }) {
       >
         <DropIcon size={12} /> Refill
       </button>
-      <button
-        className="icon-btn h-6! w-6! shrink-0"
-        onClick={() => void call((b) => b.openStudio())}
-        title={`Open ${bottle.name} in Bottle Studio`}
-        aria-label={`Open ${bottle.name} in Bottle Studio`}
-      >
-        <ExpandIcon size={12} />
-      </button>
+      {canOpenStudio && (
+        <button
+          className="icon-btn h-6! w-6! shrink-0"
+          onClick={() => void call((b) => b.openStudio())}
+          title={`Open ${bottle.name} in Bottle Studio`}
+          aria-label={`Open ${bottle.name} in Bottle Studio`}
+        >
+          <ExpandIcon size={12} />
+        </button>
+      )}
     </div>
   );
 }
 
 const PRESETS = [100, 200, 300];
 
-function QuickAdd({ bottle }: { bottle: Bottle | null }) {
+interface QuickAddProps {
+  bottle: Bottle | null;
+  fromBottle: boolean;
+  setFromBottle: (on: boolean) => void;
+  other: DrinkType;
+  setOther: (d: DrinkType) => void;
+  add: (ml: number) => void;
+  pour: Pour;
+  max: number;
+}
+
+function QuickAdd({ bottle, fromBottle, setFromBottle, other, setOther, add, pour, max }: QuickAddProps) {
   const [custom, setCustom] = useState("");
-  // Where the next drinks come from. Resets to the bottle each time the dashboard opens.
-  const [fromBottle, setFromBottle] = useState(true);
-  const add = (ml: number) => void call((b) => b.logDrink(ml, "water", bottle ? fromBottle : false));
   const submit = () => {
     const ml = Math.round(Number(custom));
     if (Number.isFinite(ml) && ml >= 10 && ml <= 3000) {
@@ -177,6 +228,20 @@ function QuickAdd({ bottle }: { bottle: Bottle | null }) {
             <PlusIcon size={14} strokeWidth={2.4} />
           </button>
         </form>
+      </div>
+      <div className="flex items-center justify-between gap-2 pl-0.5">
+        {bottle && fromBottle ? (
+          <DrinkPicker
+            label={`What's in ${bottle.name}`}
+            value={bottle.drinkType}
+            onChange={(drinkType) => void call((b) => b.updateBottle(bottle.id, { drinkType }))}
+            ice={bottle.ice}
+            onIce={(ice) => void call((b) => b.updateBottle(bottle.id, { ice }))}
+          />
+        ) : (
+          <DrinkPicker label="What you're drinking" value={other} onChange={setOther} />
+        )}
+        <PourButton pour={pour} max={max} disabled={max <= 0 ? "The bottle is empty. Refill it first." : undefined} className="w-[124px] shrink-0 px-2!" />
       </div>
     </section>
   );
@@ -323,15 +388,20 @@ function History({ snap }: { snap: Snapshot }) {
                 transition={{ type: "spring", stiffness: 500, damping: 40 }}
                 className="group hover:bg-[var(--hover)] flex items-center gap-2.5 overflow-hidden rounded-[10px] px-2"
               >
-                <DropIcon size={14} className="text-aqua shrink-0" />
+                <span className="shrink-0" style={{ color: d.drinkType === "water" ? "var(--aqua)" : drinkStyle(d.drinkType).bottom }} title={drinkStyle(d.drinkType).label}>
+                  <DropIcon size={14} />
+                </span>
                 <span className="num text-[13px] font-semibold">{fmtMl(d.amountMl)} ml</span>
                 {d.bottleId != null && bottleName(d.bottleId) ? (
                   <span className="text-fg-3 flex min-w-0 items-center gap-1 text-[11.5px]" title={`${fmtMl(d.bottleMl)} ml taken from ${bottleName(d.bottleId)}`}>
                     <BottleIcon size={11} className="shrink-0" />
-                    <span className="truncate">{bottleName(d.bottleId)}</span>
+                    <span className="truncate">
+                      {d.drinkType !== "water" && `${drinkStyle(d.drinkType).label} · `}
+                      {bottleName(d.bottleId)}
+                    </span>
                   </span>
                 ) : (
-                  <span className="text-fg-3 text-[11.5px] capitalize">{d.drinkType}</span>
+                  <span className="text-fg-3 text-[11.5px]">{drinkStyle(d.drinkType).label}</span>
                 )}
                 <span className="text-fg-3 num ml-auto shrink-0 text-[12px]">{fmtTime(d.loggedAt)}</span>
                 {d.bottleId != null && (

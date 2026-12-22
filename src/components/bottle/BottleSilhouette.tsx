@@ -3,6 +3,7 @@
 // model fails to load. Costs nothing at idle.
 
 import { useId } from "react";
+import { drinkStyle } from "../../look/drinks";
 import { bottom, clipProfile, heightForFraction, maxRadius, silhouettePath, top, type Profile } from "../../bottle3d/profile";
 
 interface Props {
@@ -13,12 +14,15 @@ interface Props {
   width: number;
   height: number;
   tint?: string;
+  /** What's in it (water when left out). */
+  drink?: string;
   className?: string;
 }
 
-export function BottleSilhouette({ outline, cavity, fill, width, height, tint = "var(--surface-3)", className }: Props) {
+export function BottleSilhouette({ outline, cavity, fill, width, height, tint = "var(--surface-3)", drink, className }: Props) {
   const id = useId();
   if (outline.length < 2) return null;
+  const liquid = drinkStyle(drink);
   const extent = { r: maxRadius(outline), y0: bottom(outline), y1: top(outline) };
   const body = silhouettePath(outline, width, height, 2, extent);
   const h = cavity.length > 1 ? heightForFraction(cavity, fill) : 0;
@@ -35,8 +39,8 @@ export function BottleSilhouette({ outline, cavity, fill, width, height, tint = 
     >
       <defs>
         <linearGradient id={`${id}w`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--water-top)" />
-          <stop offset="1" stopColor="var(--water-bottom)" />
+          <stop offset="0" stopColor={liquid.top} />
+          <stop offset="1" stopColor={liquid.bottom} />
         </linearGradient>
         <linearGradient id={`${id}s`} x1="0" y1="0" x2="1" y2="0">
           <stop offset="0" stopColor="#fff" stopOpacity="0.22" />

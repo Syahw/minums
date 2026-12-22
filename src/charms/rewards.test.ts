@@ -1,22 +1,22 @@
 // How charms are earned is listed twice: in the catalog (the UI) and in
-// `src-tauri/src/charms.rs::CHARMS` (which grants them). This keeps the two, and the
+// `src-tauri/src/core/charms.rs::CHARMS` (which grants them). This keeps the two, and the
 // achievement ids on both sides, in step.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ACHIEVEMENTS } from "../lib/achievements";
 import { CHARMS, EARNABLE, FREE_CHARM_IDS } from "./catalog";
 
-const rust = (file: string) => readFileSync(new URL(`../../src-tauri/src/${file}`, import.meta.url), "utf8");
+const rust = (file: string) => readFileSync(new URL(`../../src-tauri/src/core/${file}`, import.meta.url), "utf8");
 
 describe("charm rewards", () => {
   it("match between the catalog and the native side", () => {
     const table = rust("charms.rs").match(/pub const CHARMS[^=]*=\s*\[([\s\S]*?)\];/)![1];
     const native = [...table.matchAll(/\("([a-z_]+)",\s*Unlock::(\w+)(?:\("?([a-z0-9_-]+)"?\))?\)/g)]
       .filter((m) => m[2] !== "Free")
-      .map((m) => `${m[1]}:${m[2].toLowerCase()}:${m[3]}`)
+      .map((m) => `${m[1]}:${m[2].toLowerCase()}:${m[3] ?? ""}`)
       .sort();
     expect(native.length).toBeGreaterThan(5);
-    const catalog = EARNABLE.map((c) => `${c.id}:${c.unlock.kind}:${"count" in c.unlock ? c.unlock.count : c.unlock.id}`).sort();
+    const catalog = EARNABLE.map((c) => `${c.id}:${c.unlock.kind}:${"count" in c.unlock ? c.unlock.count : "id" in c.unlock ? c.unlock.id : ""}`).sort();
     expect(native).toEqual(catalog);
   });
 

@@ -2,12 +2,12 @@
 // season that's running. Progress comes from the drinks you logged.
 
 import { charmById, CHARMS } from "../../charms/catalog";
-import type { RewardsBoard } from "../../lib/types";
+import type { MysteryStatus, RewardsBoard } from "../../lib/types";
 import { range } from "../insights/format";
 import { Section } from "../insights/parts";
 import { SparkleIcon } from "../ui/Icons";
 import { ProgressBar } from "../ui/ProgressBar";
-import { ChallengeCard, CharmChip } from "./parts";
+import { ChallengeCard, CharmChip, progressText } from "./parts";
 
 export function ChallengesView({ board, owned }: { board: RewardsBoard; owned: string[] }) {
   const done = (list: { completedAt: number | null }[]) => list.filter((c) => c.completedAt != null).length;
@@ -51,6 +51,8 @@ export function ChallengesView({ board, owned }: { board: RewardsBoard; owned: s
         <DailyMilestone dailiesDone={board.dailiesDone} owned={owned} />
       </Section>
 
+      <MysteryCard m={board.mystery} />
+
       <Section title="This week" aside={week ? `${range(week.start, week.end)} · ${done(board.weekly)} of ${board.weekly.length} done` : undefined}>
         {board.weekly.map((c) => (
           <ChallengeCard key={c.id} c={c} />
@@ -63,6 +65,51 @@ export function ChallengesView({ board, owned }: { board: RewardsBoard; owned: s
         ))}
       </Section>
     </div>
+  );
+}
+
+/** The weekly surprise. What it is stays secret until it's earned. */
+function MysteryCard({ m }: { m: MysteryStatus }) {
+  const c = m.challenge;
+  const done = c.completedAt != null;
+  const all = m.found >= m.total;
+  // Everything found: nothing left to be surprised by.
+  if (all && !m.charm) return null;
+  return (
+    <section
+      className="panel flex items-center gap-3 p-3.5"
+      aria-label="Weekly mystery charm"
+      style={{ background: "linear-gradient(135deg, color-mix(in srgb, #A78BFA 18%, var(--surface-2)), var(--surface-2))" }}
+    >
+      <span
+        className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px] text-[22px] font-bold"
+        style={{ background: "color-mix(in srgb, #A78BFA 22%, var(--surface-3))", color: "var(--mystery)" }}
+        aria-hidden
+      >
+        {m.charm ? <img src={`/charms/${m.charm}.png`} alt="" className="h-11 w-11 object-contain" /> : "?"}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-[13px] leading-[17px] font-semibold">{m.charm ? `It was ${charmById(m.charm)?.name ?? "a charm"}!` : "Mystery charm"}</h3>
+          <span className="text-fg-3 num shrink-0 text-[11px]">
+            {m.found} of {m.total} found
+          </span>
+        </div>
+        <p className="text-fg-3 text-[11.5px] leading-[15px]">
+          {done ? (all ? "You've found them all." : "A new mystery starts on Monday.") : `${c.description} How much doesn't matter.`}
+        </p>
+        {done && m.charm ? (
+          <div className="mt-1.5 flex">
+            <CharmChip id={m.charm} owned label="Try it on" />
+          </div>
+        ) : (
+          <div className="mt-2 flex items-center gap-2.5">
+            <ProgressBar value={c.progress / c.target} height={5} done={done} className="flex-1" />
+            <span className="num text-fg-2 shrink-0 text-[11px]">{progressText(c)}</span>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 

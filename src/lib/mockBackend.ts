@@ -5,12 +5,13 @@
 
 import { activateDesign, deleteDesign, duplicateDesign, forgetBottle, listDesigns, renameDesign, saveDesign, wornSet } from "../charms/designBook";
 import { FREE_CHARM_IDS } from "../charms/catalog";
-import { board as rewardsBoard, grantAll, progressChallenges, type Completion } from "./mockRewards";
+import { board as rewardsBoard, grantAll, progressChallenges, weekStart, type Completion } from "./mockRewards";
 import { ACHIEVEMENTS } from "./achievements";
 import { mockDay, mockOverview, mockPeriod } from "./mockInsights";
 import type { Backend, BackendEvents } from "./backend";
 import type {
   Bottle,
+  Capabilities,
   CharmDesign,
   UserCharm,
   DailySummary,
@@ -28,6 +29,16 @@ import type {
 const KEY = "minums.mock.v1";
 /** A charm the Studio tab was asked to try on (see `openStudio`). */
 const STUDIO_REQUEST = "minums.mock.studioRequest";
+
+export const WEB_CAPABILITIES: Capabilities = {
+  island: true,
+  tray: true,
+  autostart: true,
+  updater: true,
+  reconstruction: false,
+  idleDetection: true,
+  chime: true,
+};
 
 export const DEFAULT_SETTINGS: Settings = {
   dailyGoalMl: 2000,
@@ -52,6 +63,9 @@ export const DEFAULT_SETTINGS: Settings = {
   reminderSound: true,
   autoCheckUpdates: true,
   bottle3d: true,
+  pet: "none",
+  moods: true,
+  waterSounds: true,
 };
 
 interface MockState {
@@ -100,7 +114,7 @@ function load(): MockState {
     if (raw) {
       const s = JSON.parse(raw) as MockState;
       s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
-      s.bottles ??= [];
+      s.bottles = (s.bottles ?? []).map((b) => ({ ...b, drinkType: b.drinkType ?? "water", ice: !!b.ice }));
       s.activeBottleId ??= null;
       s.nextBottleId ??= 1;
       s.designs ??= [];
@@ -262,6 +276,7 @@ export function createMockBackend(): Backend {
       charms: st.charms,
       activeBottleId: st.bottles.some((b) => b.id === st.activeBottleId) ? st.activeBottleId : null,
       platform: "web",
+      capabilities: WEB_CAPABILITIES,
       version: "0.1.0-web",
     };
   };
@@ -326,9 +341,9 @@ export function createMockBackend(): Backend {
   };
   // Imported models are kept in memory only (localStorage is too small for them).
   const importedModels = new Map<number, ArrayBuffer>();
-  const addBottle = (b: Omit<Bottle, "id" | "createdAt" | "updatedAt">): Bottle => {
+  const addBottle = (b: Omit<Bottle, "id" | "createdAt" | "updatedAt" | "drinkType" | "ice">): Bottle => {
     const now = Date.now();
-    const bottle: Bottle = { ...b, id: st.nextBottleId++, createdAt: now, updatedAt: now };
+    const bottle: Bottle = { ...b, drinkType: "water", ice: false, id: st.nextBottleId++, createdAt: now, updatedAt: now };
     st.bottles.push(bottle);
     if (!st.bottles.some((x) => x.id === st.activeBottleId)) st.activeBottleId = bottle.id;
     save();
@@ -347,7 +362,8 @@ export function createMockBackend(): Backend {
       days.set(d.day, x);
     }
     const t = today();
-    const sips = st.drinks.filter((d) => d.day === t).map((d) => ({ day: d.day, hour: new Date(d.loggedAt).getHours(), ml: d.amountMl }));
+    // This week's: the mystery looks at every day of it.
+    const sips = st.drinks.filter((d) => d.day >= weekStart(t)).map((d) => ({ day: d.day, hour: new Date(d.loggedAt).getHours(), ml: d.amountMl }));
     return { days, sips, defaultGoal: st.settings.dailyGoalMl, today: t };
   };
   const grantEarnedCharms = (): string[] => grantAll(st);
@@ -415,6 +431,8 @@ export function createMockBackend(): Backend {
       if (patch.capacityMl !== undefined) b.capacityMl = Math.max(50, Math.min(5000, Math.round(patch.capacityMl)));
       if (patch.currentMl !== undefined) b.currentMl = Math.round(patch.currentMl);
       b.currentMl = Math.max(0, Math.min(b.capacityMl, b.currentMl));
+      if (patch.drinkType !== undefined) b.drinkType = patch.drinkType;
+      if (patch.ice !== undefined) b.ice = patch.ice;
       b.updatedAt = Date.now();
       save();
       emit();
@@ -454,6 +472,15 @@ export function createMockBackend(): Backend {
       emit();
       return true;
     },
+    async saveShare(ext, data) {
+      const name = `minums-bottle.${ext}`;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([data]));
+      a.download = name;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      return name;
+    },
     async bottleModel(id) {
       const m = importedModels.get(id);
       if (!m) throw new Error("The browser preview keeps imported models only until the page reloads.");
@@ -471,7 +498,7 @@ export function createMockBackend(): Backend {
         bottle.currentMl -= taken;
         bottle.updatedAt = now;
       }
-      const drink: Drink = { id: st.nextId++, amountMl, drinkType, loggedAt: now, day, bottleId: bottle?.id ?? null, bottleMl: taken };
+      const drink: Drink = { id: st.nextId++, amountMl, drinkType: bottle?.drinkType ?? drinkType, loggedAt: now, day, bottleId: bottle?.id ?? null, bottleMl: taken };
       st.drinks.push(drink);
       hydrated();
       const total = before + amountMl;

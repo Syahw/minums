@@ -1,9 +1,9 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
-import { charmById } from "../../charms/catalog";
+import { charmById, isMystery } from "../../charms/catalog";
 import { STREAK_MILESTONES, achievementById } from "../../lib/achievements";
 import { fmtMl, pct } from "../../lib/format";
-import { call, collapse, useStore } from "../../lib/store";
+import { call, collapse, setState, useStore } from "../../lib/store";
 import { Burst } from "../ui/Burst";
 import { Droplet } from "../ui/Droplet";
 import { CheckIcon, FlameIcon, UndoIcon } from "../ui/Icons";
@@ -135,6 +135,7 @@ function Poured({ onUndo }: { onUndo: () => void }) {
 }
 
 function GoalReached() {
+  useEffect(() => setState((s) => ({ rippleKey: s.rippleKey + 1 })), []);
   const logged = useStore((s) => s.logged)!;
   const streak = logged.streak.current;
   const milestone = STREAK_MILESTONES.includes(streak);
@@ -229,7 +230,7 @@ function CharmUnlocked({ id }: { id: string }) {
         />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-aqua text-[11px] font-semibold tracking-[0.06em] uppercase">Charm unlocked</div>
+        <div className="text-aqua text-[11px] font-semibold tracking-[0.06em] uppercase">{isMystery(def) ? "Mystery charm revealed" : "Charm unlocked"}</div>
         <div className="truncate text-[15px] font-semibold">{def.name}</div>
         <div className="text-fg-2 truncate text-[11.5px]">Try it on your bottle.</div>
       </div>

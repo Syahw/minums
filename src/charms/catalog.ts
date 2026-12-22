@@ -19,6 +19,8 @@ export type CharmUnlock = (
   | { kind: "challenge"; id: string }
   | { kind: "dailies"; count: number }
   | { kind: "collection"; id: string }
+  /** A surprise from the weekly mystery. */
+  | { kind: "mystery" }
 ) & { requirement: string };
 
 export interface CharmDef {
@@ -51,6 +53,8 @@ export const RARITY_LABEL: Record<Rarity, string> = {
   epic: "Epic",
   legendary: "Legendary",
 };
+
+const MYSTERY: CharmUnlock = { kind: "mystery", requirement: "A surprise from the weekly mystery: sip in 4 different hours on 5 days." };
 
 export const CHARMS: CharmDef[] = [
   {
@@ -164,6 +168,67 @@ export const CHARMS: CharmDef[] = [
     unlock: { kind: "collection", id: "sky", requirement: "Complete the Sky Friends collection." },
     accent: "#FF8FA3",
   },
+  // ── surprises from the weekly mystery (which one is decided when it's earned) ──
+  {
+    id: "whale",
+    name: "Whale",
+    description: "A round little whale, caught mid-spout.",
+    category: "animals",
+    rarity: "rare",
+    model: { kind: "procedural", id: "whale" },
+    unlock: MYSTERY,
+    accent: "#5B9BE8",
+  },
+  {
+    id: "mushroom",
+    name: "Mushroom",
+    description: "A sleepy toadstool under a spotted cap.",
+    category: "nature",
+    rarity: "rare",
+    model: { kind: "procedural", id: "mushroom" },
+    unlock: MYSTERY,
+    accent: "#EE5253",
+  },
+  {
+    id: "donut",
+    name: "Donut",
+    description: "Pink icing, plenty of sprinkles, no regrets.",
+    category: "food",
+    rarity: "rare",
+    model: { kind: "procedural", id: "donut" },
+    unlock: MYSTERY,
+    accent: "#FF9EC4",
+  },
+  {
+    id: "cactus",
+    name: "Cactus",
+    description: "A pocket cactus in bloom. It knows about pacing its water.",
+    category: "nature",
+    rarity: "epic",
+    model: { kind: "procedural", id: "cactus" },
+    unlock: MYSTERY,
+    accent: "#58B368",
+  },
+  {
+    id: "ghost",
+    name: "Ghost",
+    description: "A shy little ghost with a soft glow.",
+    category: "fantasy",
+    rarity: "epic",
+    model: { kind: "procedural", id: "ghost" },
+    unlock: MYSTERY,
+    accent: "#B9A6FF",
+  },
+  {
+    id: "duck",
+    name: "Duck",
+    description: "The bath-time classic, gone travelling.",
+    category: "animals",
+    rarity: "legendary",
+    model: { kind: "procedural", id: "duck" },
+    unlock: MYSTERY,
+    accent: "#FFD23F",
+  },
   // ── accessories: free for everyone ──
   {
     id: "bow",
@@ -213,3 +278,6 @@ export const charmById = (id: string) => CHARMS.find((c) => c.id === id);
 export const FREE_CHARM_IDS = CHARMS.filter((c) => !c.unlock).map((c) => c.id);
 /** Charms earned with achievements. */
 export const EARNABLE = CHARMS.filter((c): c is CharmDef & { unlock: NonNullable<CharmDef["unlock"]> } => !!c.unlock);
+
+/** Charms the weekly mystery can turn out to be. They're kept secret until found. */
+export const isMystery = (c: CharmDef) => c.unlock?.kind === "mystery";

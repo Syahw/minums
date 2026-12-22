@@ -175,6 +175,35 @@ export function profileFromVertices(positions: ArrayLike<number>, bins = 48, per
   return pts;
 }
 
+/**
+ * Round a profile's hard corners with small arcs, so lathed edges catch a
+ * highlight as moulded ones do. `radius` is how far a corner is cut back (less
+ * where its sides are short). Ends, and bends that are already gentle, stay.
+ */
+export function filletProfile(p: Profile, radius: number, steps = 6): Profile {
+  const out: Pt[] = [];
+  p.forEach((b, i) => {
+    const a = p[i - 1];
+    const c = p[i + 1];
+    if (!a || !c) return void out.push(b);
+    const la = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const lc = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    const cos = la && lc ? ((b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])) / (la * lc) : 1;
+    if (cos > 0.985) return void out.push(b);
+    const cut = Math.min(radius, la * 0.45, lc * 0.45);
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const at = (j: 0 | 1) => {
+        const from = b[j] + ((a[j] - b[j]) * cut) / la;
+        const to = b[j] + ((c[j] - b[j]) * cut) / lc;
+        return (1 - t) ** 2 * from + 2 * t * (1 - t) * b[j] + t * t * to;
+      };
+      out.push([at(0), at(1)]);
+    }
+  });
+  return out;
+}
+
 /** Scale and shift a profile so its base sits at y = 0 and it is `height` tall. */
 export function normalise(p: Profile, height = 1): { profile: Profile; scale: number; offset: number } {
   const y0 = bottom(p);

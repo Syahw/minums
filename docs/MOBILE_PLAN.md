@@ -1,8 +1,8 @@
 # Minums: mobile compatibility audit and plan
 
-Status: **audit only, awaiting approval**. Nothing in this document has been implemented. Desktop (macOS, Windows) behaviour is unchanged.
+Status: **M0 complete; M1 shells & builds complete** (iOS and Android projects initialized, full-screen mobile shell added, both iOS Simulator `.app` and Android `aarch64` `.apk` built cleanly; interactive simulator/emulator smoke test pending local device-tool setup). Desktop (macOS, Windows) behaviour is unchanged. Next up: finish M1 device smoke test, then **M2** (pre-scheduled mobile reminders).
 
-Audited at v0.1.5: Tauri 2.13, tauri-plugin-notification 2.8.1, -autostart 2.7.0, -single-instance 2.5.5, -updater 2.12.0, three.js 0.182, React 19, rusqlite 0.43 (bundled).
+Originally audited at v0.1.5 and updated for v0.1.6 (`insights.rs`, `challenges.rs`, DB schema v7): Tauri 2.13, tauri-plugin-notification 2.8.1, -autostart 2.7.0, -single-instance 2.5.5, -updater 2.12.0, three.js 0.182, React 19, rusqlite 0.43 (bundled).
 
 ## How claims were verified
 
@@ -197,8 +197,8 @@ Each phase ends with desktop CI green (macOS + Windows) and `npm run check`.
 
 | Phase | Work | Exit criteria |
 |---|---|---|
-| **M0 — Boundaries (now, if approved)** | §9 items | Desktop identical. `cargo check --target aarch64-apple-ios` passes for the Rust crate |
-| **M1 — Toolchains and empty shells** | `rustup target add` for iOS and Android. `tauri ios init`, `tauri android init`. Mobile entry renders the existing dashboard tabs full-screen with the real backend | App launches on the iOS Simulator and an Android emulator. Can log a drink. Data persists across restarts |
+| **M0 — Boundaries (done)** | §9 items | Desktop identical. `cargo check --target aarch64-apple-ios` passes for the Rust crate (verified locally and wired into CI) |
+| **M1 — Toolchains and empty shells (built; device smoke test pending)** | `rustup target add` for iOS and Android. `tauri ios init`, `tauri android init`. `mobile/mod.rs` opens `"main"` webview + `capabilities/mobile.json`. `App.tsx` renders `<MobileShell />` full-screen with the real backend. Both iOS Simulator `.app` and Android `aarch64` `.apk` build cleanly | Launch on iOS Simulator and Android Emulator, log a drink, and confirm SQLite persistence across restarts |
 | **M2 — Reminders on mobile** | Pure `scheduler::upcoming(state, settings, from, horizon) -> Vec<DateTime>` with tests (quiet hours, active days, DST, midnight windows). Mobile planner: cancel pending, schedule the next window on change and on resume. Permission prompt. Notification channel on Android | Reminders arrive with the app killed (device test). Quiet hours respected. Snooze and drink re-plan correctly |
 | **M3 — Mobile UI shell** | Tab bar app (Today, History, Awards, Studio, Settings). Safe-area insets. Platform-aware Settings via `capabilities` | Usable one-handed on small phones. No desktop-only controls visible |
 | **M4 — Bottles, Studio and charms** | Studio as a route. Touch gestures for orbit/zoom and charm placement (charm drag already uses pointer events; verify on touch). Background pause of the 3D scene. Performance pass on a mid-range Android phone | 60 fps idle-to-swing on a reference device. No GPU memory growth across sessions |

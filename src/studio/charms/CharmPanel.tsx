@@ -8,7 +8,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { azimuthOf, hookOn, type Anchor } from "../../charms/anchors";
 import { lockedNote } from "../../charms/status";
-import { CATEGORIES, charmById, CHARMS, EARNABLE, RARITY_LABEL, type CharmDef, type Rarity } from "../../charms/catalog";
+import { CATEGORIES, charmById, CHARMS, EARNABLE, isMystery, RARITY_LABEL, type CharmDef, type Rarity } from "../../charms/catalog";
 import { MAX_EQUIPPED, MAX_POINTS, SCALE_RANGE, type Design, type Placement } from "../../charms/design";
 import type { CharmDesign } from "../../lib/types";
 import { isPlainLook, tidyLook } from "../../look/look";
@@ -60,7 +60,10 @@ function Collection() {
   const unlocked = useCharms((s) => s.unlocked);
   const count = useCharms((s) => s.draft.placements.length);
   const fresh = useCharms((s) => s.fresh.length);
-  const shown = CHARMS.filter((c) => category === "all" || c.category === category);
+  const inCategory = CHARMS.filter((c) => category === "all" || c.category === category);
+  // Mystery charms stay secret until they're found.
+  const secret = inCategory.filter((c) => isMystery(c) && !unlocked.includes(c.id));
+  const shown = inCategory.filter((c) => !secret.includes(c));
   return (
     <section className="panel flex flex-col gap-3 p-3.5" aria-label="Your collection">
       <div className="flex items-baseline justify-between">
@@ -96,16 +99,41 @@ function Collection() {
           );
         })}
       </div>
-      {shown.length ? (
+      {inCategory.length ? (
         <div className="grid grid-cols-2 gap-2">
           {shown.map((c) => (
             <CharmCard key={c.id} def={c} />
           ))}
+          {secret.length > 0 && <SecretCard def={secret[0]} left={secret.length} />}
         </div>
       ) : (
         <p className="text-fg-3 py-4 text-center text-[11.5px] leading-[16px]">No charms here yet. New ones arrive with Minums updates.</p>
       )}
     </section>
+  );
+}
+
+/** All the mystery charms not found yet, as one card that gives nothing away. */
+function SecretCard({ def, left }: { def: CharmDef; left: number }) {
+  const status = useCharms((s) => s.status[def.id]);
+  const note = lockedNote(def, status);
+  return (
+    <div className="flex flex-col gap-1.5 rounded-[14px] p-1.5 pb-2" style={{ boxShadow: "inset 0 0 0 1px var(--line)" }} title={note.full}>
+      <div
+        className="grid aspect-square place-items-center rounded-[10px] text-[44px] font-bold"
+        style={{ background: "radial-gradient(70% 70% at 50% 45%, color-mix(in srgb, #A78BFA 30%, transparent), transparent 75%), var(--surface-3)", color: "var(--mystery)" }}
+        aria-hidden
+      >
+        ?
+      </div>
+      <div className="px-0.5">
+        <div className="text-[12.5px] leading-[16px] font-semibold">Mystery charm</div>
+        <div className="text-fg-3 mt-0.5 text-[10.5px] leading-[13px]">
+          {left} still secret. Sip in 4 different hours on 5 days of a week to reveal one.
+        </div>
+        {note.progress && <div className="num text-fg-3 mt-1 text-[9.5px]">{note.progress.label} days this week</div>}
+      </div>
+    </div>
   );
 }
 

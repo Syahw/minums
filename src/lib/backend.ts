@@ -37,7 +37,10 @@ export interface BackendEvents {
 export interface Backend {
   readonly isNative: boolean;
   getSnapshot(): Promise<Snapshot>;
-  /** `fromBottle` (default true) takes the drink from the active bottle, if any. */
+  /**
+   * `fromBottle` (default true) takes the drink from the active bottle, if any;
+   * it's then logged as what the bottle holds, whatever `drinkType` says.
+   */
   logDrink(amountMl: number, drinkType?: string, fromBottle?: boolean): Promise<void>;
   undoLast(): Promise<boolean>;
   deleteDrink(id: number): Promise<boolean>;
@@ -103,6 +106,8 @@ export interface Backend {
   insightsPeriod(period: InsightPeriod, anchor?: string): Promise<PeriodReport>;
   /** One day in detail (default today). */
   insightsDay(day?: string): Promise<DayReport>;
+  /** Save a share card (png, mp4 or webm) and show it in the file manager. Returns its file name. */
+  saveShare(ext: string, data: ArrayBuffer): Promise<string>;
   startDragging(): Promise<void>;
   subscribe(handlers: BackendEvents): Promise<() => void>;
 }
@@ -165,6 +170,7 @@ async function createTauriBackend(): Promise<Backend> {
     rewardsBoard: () => invoke("rewards_board"),
     insightsPeriod: (period, anchor) => invoke("insights_period", { period, anchor: anchor ?? null }),
     insightsDay: (day) => invoke("insights_day", { day: day ?? null }),
+    saveShare: (ext, data) => invoke("save_share", data, { headers: { "x-ext": ext } }),
     startDragging: () => getCurrentWindow().startDragging(),
     async subscribe(h) {
       const offs = await Promise.all([

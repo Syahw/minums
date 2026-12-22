@@ -1,4 +1,4 @@
-// Mirrors `src-tauri/src/model.rs`. Keep the two in sync.
+// Mirrors `src-tauri/src/core/model.rs`. Keep the two in sync.
 
 export interface Settings {
   dailyGoalMl: number;
@@ -25,7 +25,17 @@ export interface Settings {
   autoCheckUpdates: boolean;
   /** Show the bottle in use in 3D on the dashboard (off: a flat drawing). */
   bottle3d: boolean;
+  /** The companion living in the bottle. */
+  pet: PetKind | "none";
+  /** The bottle's water reflects the day: dusk, snow in December, a glow on a long streak. */
+  moods: boolean;
+  /** Soft water sounds that follow the bottle's movement. */
+  waterSounds: boolean;
 }
+
+export type PetKind = "fish" | "axolotl";
+/** What a bottle can hold (see `look/drinks.ts`). */
+export type DrinkType = "water" | "sparkling" | "tea" | "coffee" | "juice";
 
 export interface UpdateInfo {
   version: string;
@@ -62,6 +72,9 @@ export interface Bottle {
   scanId: string | null;
   capacityMl: number;
   currentMl: number;
+  /** What's in it: drinks taken from it are logged as this. */
+  drinkType: DrinkType;
+  ice: boolean;
   createdAt: number;
   updatedAt: number;
   /** Shape measured from its 3D model ([radius, height] points), for 2D drawings. */
@@ -165,6 +178,8 @@ export interface BottlePatch {
   name?: string;
   capacityMl?: number;
   currentMl?: number;
+  drinkType?: DrinkType;
+  ice?: boolean;
 }
 
 export interface DayStat {
@@ -204,6 +219,17 @@ export interface ReminderStatus {
   pending: boolean;
 }
 
+/** What this platform supports. Settings hides rows that don't apply. */
+export interface Capabilities {
+  island: boolean;
+  tray: boolean;
+  autostart: boolean;
+  updater: boolean;
+  reconstruction: boolean;
+  idleDetection: boolean;
+  chime: boolean;
+}
+
 export interface Snapshot {
   today: { day: string; goalMl: number; totalMl: number; drinks: Drink[] };
   settings: Settings;
@@ -219,7 +245,8 @@ export interface Snapshot {
   charms: UserCharm[];
   /** Drinks are taken from this bottle unless logged as "not from my bottle". */
   activeBottleId: number | null;
-  platform: "macos" | "windows" | "linux" | "web";
+  platform: "macos" | "windows" | "linux" | "ios" | "android" | "web";
+  capabilities: Capabilities;
   version: string;
 }
 
@@ -295,11 +322,22 @@ export interface CompletedChallenge {
   completedAt: number;
 }
 
+/** The weekly mystery: a surprise charm for drinking steadily. */
+export interface MysteryStatus {
+  challenge: Challenge;
+  /** The charm this week's mystery turned out to be, once earned. */
+  charm: string | null;
+  /** Mystery charms found so far, of how many. */
+  found: number;
+  total: number;
+}
+
 export interface RewardsBoard {
   today: string;
   daily: Challenge[];
   weekly: Challenge[];
   monthly: Challenge[];
+  mystery: MysteryStatus;
   seasons: Season[];
   collections: Collection[];
   /** Most recent first. */
@@ -353,7 +391,7 @@ export interface IslandHit {
   h: number;
 }
 
-// ── Hydration insights (mirrors src-tauri/src/insights.rs) ──────────────
+// ── Hydration insights (mirrors src-tauri/src/core/insights.rs) ─────────
 
 export type InsightPeriod = "week" | "month" | "quarter" | "half" | "year";
 export type InsightTone = "positive" | "info" | "nudge";

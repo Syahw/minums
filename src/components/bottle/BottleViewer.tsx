@@ -6,11 +6,14 @@ import { GlbError, type GlbInfo } from "../../bottle3d/glb";
 import { loadSource } from "../../bottle3d/loadModel";
 import type { BottleModel, ModelSource, ModelStats } from "../../bottle3d/model";
 import type { Quat } from "../../bottle3d/orient";
-import { BottleScene, webglAvailable } from "../../bottle3d/scene";
+import { BottleScene, type SceneOptions, webglAvailable } from "../../bottle3d/scene";
 import type { Anchor } from "../../charms/anchors";
 import type { CustomPoint, Placement } from "../../charms/design";
 import type { DropTarget, EditorEvents } from "../../charms/editor";
 import type { StickerEvents } from "../../bottle3d/stickerEditor";
+import { NO_MOOD, type BottleMood } from "../../lib/mood";
+import type { PetState } from "../../lib/pet";
+import { playWater } from "../../lib/waterSound";
 import { EMPTY_LOOK, type Look } from "../../look/look";
 
 export type ViewerState =
@@ -30,7 +33,11 @@ export type ViewerState =
 export interface ViewerHandle {
   swirl(): void;
   resetView(): void;
+  /** Draw another frame. */
+  redraw(): void;
   capture(): string | null;
+  /** Turn steadily, one turn per `seconds`, or stop (null). For making a clip. */
+  turnFor(seconds: number | null): void;
   /** A charm card is dragged over the viewer: where would it snap? */
   charmDragOver(clientX: number, clientY: number): DropTarget | null;
   charmDragEnd(): void;
@@ -61,6 +68,23 @@ interface Props {
   source: ModelSource;
   /** 0…1 by volume. */
   fill: number;
+  /** What the liquid is, and whether there's ice in it. */
+  drink?: string;
+  ice?: boolean;
+  /** Who lives in the bottle. Pass a stable object. */
+  pet?: PetState | null;
+  /** The day's mood: dusk, snow, glow. Pass a stable object. */
+  mood?: BottleMood;
+  /** The companion celebrates each new one; three times over means the goal was reached. */
+  cheer?: { n: number; times: number } | null;
+  /** Confetti at the goal (the canvas has to be big enough for it). */
+  confetti?: boolean;
+  /** Never make a sound. */
+  silent?: boolean;
+  /** Drawing for an export: fixed for the lifetime of the viewer. */
+  exporting?: Pick<SceneOptions, "pixelRatio" | "framing" | "onFrame">;
+  /** Tip the bottle while it's being poured from. */
+  pouring?: boolean;
   seeThrough?: boolean;
   autoRotate?: boolean;
   interactive?: boolean;
@@ -84,6 +108,15 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
   {
     source,
     fill,
+    drink = "water",
+    ice = false,
+    pet = null,
+    mood = NO_MOOD,
+    cheer = null,
+    confetti = true,
+    silent = false,
+    exporting,
+    pouring = false,
     seeThrough = true,
     autoRotate = false,
     interactive = true,
@@ -113,6 +146,8 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
   useImperativeHandle(ref, () => ({
     swirl: () => scene.current?.swirl(),
     resetView: () => scene.current?.resetView(),
+    redraw: () => scene.current?.redraw(),
+    turnFor: (seconds) => scene.current?.turnFor(seconds),
     capture: () => scene.current?.capture() ?? null,
     charmDragOver: (x, y) => scene.current?.editCharms(editRef.current ?? NO_EDIT).dragOver(x, y) ?? null,
     charmDragEnd: () => scene.current?.editCharms(editRef.current ?? NO_EDIT).dragEnd(),
@@ -132,7 +167,7 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
     }
     let s: BottleScene;
     try {
-      s = new BottleScene(host.current, { interactive, pan, autoRotate, reducedMotion: reduced(), maxPixelRatio });
+      s = new BottleScene(host.current, { interactive, pan, autoRotate, reducedMotion: reduced(), maxPixelRatio, onSound: silent ? undefined : playWater, ...exporting });
     } catch (e) {
       console.error("[minums] WebGL init failed", e);
       onStateRef.current?.({ status: "error", message: "3D couldn't start on this device.", webgl: false });
@@ -244,6 +279,19 @@ const BottleViewer = forwardRef<ViewerHandle, Props>(function BottleViewer(
   const stickerKey = stickerEdit?.selectedKey ?? null;
   useEffect(() => scene.current?.stickers.select(stickerKey), [stickerKey, look]);
 
+  useEffect(() => scene.current?.setContents({ type: drink, ice }), [drink, ice]);
+  useEffect(() => scene.current?.setPet(pet), [pet]);
+  // Not the one from before this viewer opened.
+  const cheered = useRef(cheer?.n ?? 0);
+  useEffect(() => {
+    if (!cheer || cheer.n === cheered.current) return;
+    cheered.current = cheer.n;
+    if (cheer.times >= 3) scene.current?.celebrate(confetti);
+    else scene.current?.cheer(cheer.times);
+  }, [cheer, confetti]);
+  useEffect(() => scene.current?.setMood(mood), [mood]);
+  // Before the fill, which drains differently while pouring.
+  useEffect(() => scene.current?.setPouring(pouring), [pouring]);
   useEffect(() => scene.current?.setFill(fill), [fill]);
   useEffect(() => scene.current?.setSeeThrough(seeThrough), [seeThrough]);
   useEffect(() => scene.current?.setAutoRotate(autoRotate), [autoRotate]);

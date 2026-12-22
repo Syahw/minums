@@ -26,7 +26,16 @@ src/bottle3d/            rendering engine (three.js, no React)
   samples.ts             the three sample bottle definitions (data only)
   buildSample.ts         sample definition → three.js object
   materials.ts           shared PBR materials, procedural textures
-  water.ts               procedural water volume (clipped body + animated surface + slosh)
+  water.ts               procedural water volume (ray-traced refraction, fill level)
+  waveSim.ts             the water surface: a wave equation with reflecting walls
+  bubbles.ts             air bubbles, fizz and droplets
+  inside.ts              shader code for things floating in the ray-traced water
+  ice.ts                 ice cubes: buoyancy, sliding, knocking together
+  pet.ts, petArt.ts      the bottle pet: behaviour, and the fish and axolotl models
+  party.ts               the goal celebration: spilling drops and confetti
+  atmosphere.ts          bottle moods around the bottle: snow and the streak's halo
+  studioLight.ts         the photo studio that lights everything
+  ground.ts              contact shadow and the light the water focuses
   loadModel.ts           GLB/glTF 2.0 loading, validation, normalisation, cavity estimate
   scene.ts               BottleScene: renderer, camera, lights, controls, on-demand loop, dispose
 src/components/bottle/   React wrappers: BottleViewer (lazy, WebGL), BottleSilhouette (2D fallback)
@@ -71,10 +80,27 @@ A scanned mesh is an *outer* surface. Its inside isn't known, so water is never 
 1. Each bottle has a lathe **profile** (radius by height). Samples define it directly. For GLBs it is measured from the mesh: vertices are binned by height, and the radius of each bin is a high percentile of their distance from the axis.
 2. The **cavity** is that profile, inset by a wall thickness, from the base thickness up to the neck (the first point above the widest section where the radius drops sharply). A later phase lets the user drag a fill line to correct it.
 3. The fill level is **volume-correct**: the fraction of liquid is mapped to a height by integrating π·r² over the cavity, so a half-full carafe isn't drawn half-high.
-4. Rendering: a lathe water body clipped by a plane at the surface height, plus a polar-grid surface disc. Its vertex shader adds small waves and a slosh tilt. The tilt is a damped spring driven by fill changes and by rotating the bottle. The clip plane follows the tilt so body and surface stay joined.
+4. Motion: `WaveSim` solves a damped wave equation on a 64×64 disc with reflecting walls. Turning the bottle, swirling, pouring, bubbles and droplets drive it; slosh and ripples emerge from the simulation.
+   Rendering: a lathe water body cut per pixel at the simulated surface, plus a disc displaced by the same heights, so the two stay joined. The fragment shader refracts each view ray into the water, traces it to its exit and absorbs light along the way, with no extra render pass.
 5. Opaque bottles (steel) are drawn **see-through** while water is shown. There's a toggle to see the solid bottle.
 
 **Bottle contents ≠ daily intake.** Each bottle has `capacityMl` and `currentMl`. Logging a drink while a bottle is active deducts from the bottle (never below 0) and adds to intake as today. Refilling changes only the bottle. Undoing a drink restores what that drink took from the bottle.
+
+**Drinks.** A bottle also has a `drinkType` (water, sparkling, tea, coffee, juice) and `ice` (migration v8). A drink taken from a bottle is logged as what the bottle holds; every type counts the same toward the goal. How each looks is in `src/look/drinks.ts` (its ids mirror `DRINK_TYPES` in `model.rs`).
+
+**Bottle pet.** `Settings.pet` (`none`, `fish`, `axolotl`; default `none`). Its mood follows today's pace and its size the longest streak (`src/lib/pet.ts`), so it never shrinks or dies. It's only shown in 3D. The pet and the fizz draw at about half the frame rate and rest after a minute without interaction; with reduced motion they hold still.
+
+**Hold to pour** (`src/hooks/usePour.ts`): the amount grows while the button is held and is logged on release (30 to 750 ml, never more than the bottle holds). Sliding off, Escape or switching windows cancels. The camera rolls instead of the bottle, and the water simulation gets the matching tilt.
+
+**Goal celebration.** `BottleScene.celebrate()` makes the water well up to the brim and spill, with confetti in the Studio. On the dashboard the confetti falls over the whole panel (`Confetti.tsx`); on the island, rings spread from it (`Ripples.tsx`). None of it plays with reduced motion.
+
+**Bottle moods** (`Settings.moods`, rules in `src/lib/mood.ts`): sunset colours from 17:00 to 22:00, snow in December, a glow from a 7-day streak and a stronger one from 30 days. Snow follows the same rest-after-a-minute rule as the pet.
+
+**Water sounds** (`Settings.waterSounds`, `src/lib/waterSound.ts`): synthesised with Web Audio, no files. The simulation reports slosh, pop, clink and splash events. Only the focused window plays them, after a first click or key press, and the audio device is released when it's quiet.
+
+**Share card** (`src/studio/share/`): the 3D canvas draws at a fixed size and each frame is copied into a 1080×1350 or 1080×1920 card. Saves a PNG or a 6-second MP4/WebM to Pictures/Minums (`save_share`). Intake is never on it.
+
+**Mystery charm:** the weekly `w_mystery` challenge (sip in 4 different hours on 5 days) reveals one of six secret charms. It counts steadiness, never volume.
 
 ## 5. Phases
 
@@ -82,7 +108,7 @@ A scanned mesh is an *outer* surface. Its inside isn't known, so water is never 
 
 - `three@0.182.0` is the only new dependency. React Three Fiber and drei were rejected: a thin wrapper of our own is smaller and gives full control over the on-demand loop and disposal.
 - Three samples: **Trail** (clear tinted sport bottle, 750 ml), **Summit** (powder-coated insulated steel, 1,000 ml), **Carafe** (glass with a wooden stopper, 500 ml).
-- Rotate, zoom and pan (studio only), turntable auto-rotate, reset view, see-through toggle. RoomEnvironment image-based lighting (no HDR assets), ACES tone mapping and a soft contact shadow.
+- Rotate, zoom and pan (studio only), turntable auto-rotate, reset view, see-through toggle. Image-based lighting from a procedural photo studio (no HDR assets) that follows the camera, neutral tone mapping (keeps chosen colours true) and a soft contact shadow.
 - Water: volume-correct fill, spring transitions, animated surface, slosh, empty and full states, sip and refill.
 - GLB preview (a local file, so the loading, validation and error paths are real code now). It is labelled as an imported model, never as a scan.
 - 2D fallback: an SVG silhouette drawn from the same profile, used for gallery cards, when WebGL is unavailable and when a model fails to load.
@@ -221,7 +247,7 @@ Stored in Minums' existing SQLite database (`minums.db`, `rusqlite`), so a drink
 |---|---|---|
 | three.js chunk < 2 MB, < 600 KB gzipped | 633 KB, 163 KB gzipped. Loaded only by the Studio and the open dashboard | ✅ |
 | Island without three.js | `main` 58 KB; the compact island never loads the viewer | ✅ |
-| 0% CPU while idle | Rendering is on demand. The loop stops about 5 s after a drink, once the water settles; collapsing the dashboard disposes the renderer (3 open/close cycles, no canvas left) | ✅ |
+| 0% CPU while idle | Rendering is on demand. The loop stops within about 10 s of a drink, once the water settles; collapsing the dashboard disposes the renderer (3 open/close cycles, no canvas left) | ✅ |
 | Studio < 80 MB extra, sample bottle | +62 MB (was +103 MB) | ✅ |
 | Studio < 80 MB extra, scanned model | +104 MB (was +162 MB) | ❌ over by ~24 MB |
 | GLB limits | Refused above 50 MB, warned above 15 MB, Draco, meshopt and KTX2 named and refused (unit-tested) | ✅ |

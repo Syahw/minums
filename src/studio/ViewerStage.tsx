@@ -8,8 +8,10 @@ import { setDropZone } from "./charms/drag";
 import { repoFor } from "./charms/repo";
 import * as charms from "./charms/store";
 import { asDesign } from "../charms/design";
-import { BottleIcon, EyeIcon, FocusIcon, RotateIcon, WavesIcon } from "../components/ui/Icons";
-import { rememberProfile, selected, setStudio, updateBottle, useStudio, type StudioBottle } from "./state";
+import { BottleIcon, EyeIcon, FocusIcon, RotateIcon, SoundIcon, SoundOffIcon, WavesIcon } from "../components/ui/Icons";
+import { useMood } from "../hooks/useMood";
+import { useCheer, usePet } from "../hooks/usePet";
+import { changeSettings, rememberProfile, selected, setStudio, updateBottle, useStudio, type StudioBottle } from "./state";
 
 // three.js is only fetched once the stage mounts.
 const BottleViewer = lazy(() => import("../components/bottle/BottleViewer"));
@@ -22,7 +24,12 @@ export function ViewerStage() {
   const handle = useRef<ViewerHandle>(null);
   const [attempt, setAttempt] = useState(0);
   const { charms: charmProps, look, stickerEdit } = useCustomise(bottle, handle);
-  const fill = bottle.capacityMl ? bottle.currentMl / bottle.capacityMl : 0;
+  const snap = useStudio((s) => s.snap);
+  const pet = usePet(snap);
+  const mood = useMood(snap);
+  const cheer = useCheer(snap);
+  const pour = useStudio((s) => s.pour);
+  const fill = bottle.capacityMl ? Math.max(0, bottle.currentMl - pour.ml) / bottle.capacityMl : 0;
 
   const onState = useCallback(
     (v: ViewerState) => {
@@ -49,6 +56,12 @@ export function ViewerStage() {
             ref={handle}
             source={bottle.source}
             fill={fill}
+            drink={bottle.drinkType}
+            ice={bottle.ice}
+            pet={pet}
+            mood={mood}
+            cheer={cheer}
+            pouring={pour.holding}
             seeThrough={seeThrough}
             autoRotate={autoRotate}
             pan
@@ -73,7 +86,7 @@ export function ViewerStage() {
           >
             <div className="flex flex-col items-center gap-4">
               {bottle.outline.length > 1 ? (
-                <BottleSilhouette outline={bottle.outline} cavity={bottle.cavity} fill={fill} width={120} height={260} tint={bottle.swatch} />
+                <BottleSilhouette outline={bottle.outline} cavity={bottle.cavity} fill={fill} width={120} height={260} tint={bottle.swatch} drink={bottle.drinkType} />
               ) : failed ? (
                 <BottleIcon size={40} className="text-fg-3" />
               ) : (
@@ -109,6 +122,11 @@ export function ViewerStage() {
           <ToolButton label="Swirl the water" onClick={() => handle.current?.swirl()}>
             <WavesIcon size={15} />
           </ToolButton>
+          {snap && (
+            <ToolButton label={snap.settings.waterSounds ? "Mute the water" : "Turn the water's sounds on"} onClick={() => void changeSettings({ waterSounds: !snap.settings.waterSounds })}>
+              {snap.settings.waterSounds ? <SoundIcon size={15} /> : <SoundOffIcon size={15} />}
+            </ToolButton>
+          )}
           <ToolButton label="Reset view" onClick={() => handle.current?.resetView()}>
             <FocusIcon size={15} />
           </ToolButton>

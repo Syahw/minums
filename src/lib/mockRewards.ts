@@ -3,7 +3,7 @@
 // native app. The app itself never uses this file. `mockRewards.test.ts`
 // checks the ids, titles, seasons and collections against the Rust config.
 
-import { CHARMS, EARNABLE } from "../charms/catalog";
+import { CHARMS, EARNABLE, isMystery } from "../charms/catalog";
 import type { Cadence, Challenge, ChallengeUnit, CharmStatus, Collection, RewardsBoard, Season, UserCharm } from "./types";
 
 type Metric =
@@ -13,6 +13,7 @@ type Metric =
   | { k: "drinkBefore"; hour: number }
   | { k: "shareBy"; pct: number; hour: number }
   | { k: "goalDays"; n: number }
+  | { k: "steadyDays"; n: number; hours: number }
   | { k: "trackedDays"; n: number }
   | { k: "volume"; ml: number }
   | { k: "dailies"; n: number };
@@ -41,6 +42,8 @@ export const WEEKLY: ChallengeDef[] = [
   def("w_every_day", "weekly", "Every single day", "Log a drink on all 7 days this week.", { k: "trackedDays", n: 7 }),
   def("w_dailies5", "weekly", "Challenge chaser", "Finish 5 daily challenges this week.", { k: "dailies", n: 5 }),
 ];
+/** The weekly mystery: a surprise charm for steady drinking. */
+export const MYSTERY = def("w_mystery", "weekly", "Mystery charm", "Sip in 4 different hours on 5 days this week.", { k: "steadyDays", n: 5, hours: 4 });
 export const MONTHLY: ChallengeDef[] = [
   def("m_goal20", "monthly", "Twenty goals", "Reach your goal on 20 days this month.", { k: "goalDays", n: 20 }),
   def("m_volume", "monthly", "Forty litres", "Drink 40 litres this month.", { k: "volume", ml: 40_000 }),
@@ -65,7 +68,7 @@ export const COLLECTIONS = [
   { id: "winter-2026", name: "Winter Sips", items: ["penguin", "cocoa"], reward: null, season: "winter-2026" },
 ] as const;
 
-const ALL = [...DAILY_POOL, ...WEEKLY, ...MONTHLY, ...SEASONS.flatMap((s) => s.challenges)];
+const ALL = [...DAILY_POOL, ...WEEKLY, MYSTERY, ...MONTHLY, ...SEASONS.flatMap((s) => s.challenges)];
 export const challengeById = (id: string) => ALL.find((c) => c.id === id);
 
 // ── dates (day keys, YYYY-MM-DD) ──
@@ -112,7 +115,7 @@ export function dayNumber(day: string): number {
   return Math.round(Date.UTC(y, m - 1, d) / 86_400_000) + 719_163;
 }
 
-const weekStart = (day: string) => addDays(day, -((parse(day).getDay() + 6) % 7));
+export const weekStart = (day: string) => addDays(day, -((parse(day).getDay() + 6) % 7));
 
 export function period(c: ChallengeDef, day: string): [string, string, string] {
   switch (c.cadence) {
@@ -142,7 +145,7 @@ export interface Day {
 }
 export interface Data {
   days: Map<string, Day>;
-  /** Today's drinks: local hour and amount. */
+  /** This week's drinks: local hour and amount. */
   sips: { day: string; hour: number; ml: number }[];
   dailiesDone: string[];
   defaultGoal: number;
@@ -171,6 +174,11 @@ export function progress(c: ChallengeDef, from: string, toIn: string, data: Data
       return [sum(sips.filter((s) => s.hour >= EARLIEST && s.hour < m.hour).map((s) => s.ml)), Math.ceil((goalOf(from) * m.pct) / 100), "ml"];
     case "goalDays":
       return [days.filter((d) => d.ml >= Math.max(1, d.goal)).length, m.n, "days"];
+    case "steadyDays": {
+      const hours = new Map<string, Set<number>>();
+      for (const s of sips) hours.set(s.day, (hours.get(s.day) ?? new Set()).add(s.hour));
+      return [[...hours.values()].filter((h) => h.size >= m.hours).length, m.n, "days"];
+    }
     case "trackedDays":
       return [days.filter((d) => d.drinks > 0).length, m.n, "days"];
     case "volume":
@@ -183,7 +191,7 @@ export function progress(c: ChallengeDef, from: string, toIn: string, data: Data
 const activeSeasons = (day: string) => SEASONS.filter((s) => s.start <= day && day <= s.end);
 
 export function running(today: string): [ChallengeDef, string, string, string][] {
-  const list = [...dailiesFor(today), ...WEEKLY, ...MONTHLY, ...activeSeasons(today).flatMap((s) => s.challenges)];
+  const list = [...dailiesFor(today), ...WEEKLY, MYSTERY, ...MONTHLY, ...activeSeasons(today).flatMap((s) => s.challenges)];
   return list.map((c) => [c, ...period(c, today)] as [ChallengeDef, string, string, string]);
 }
 
@@ -219,8 +227,28 @@ export function progressChallenges(st: RewardState, data: Omit<Data, "dailiesDon
   return done;
 }
 
+/** The source recorded with the charm a week's mystery earned. */
+const mysterySource = (p: string) => `mystery:${p}`;
+
+/** One surprise for every finished weekly mystery that hasn't given one yet (as `charms::mysteries`). */
+function mysteries(st: RewardState): UserCharm[] {
+  const pool = CHARMS.filter((c) => isMystery(c) && !st.charms.some((x) => x.charmId === c.id)).map((c) => c.id);
+  const weeks = st.completions.filter((c) => c.challenge === MYSTERY.id).sort((a, b) => a.period.localeCompare(b.period));
+  const out: UserCharm[] = [];
+  for (const w of weeks) {
+    const achievement = mysterySource(w.period);
+    if (!pool.length || st.charms.some((x) => x.achievement === achievement)) continue;
+    // FNV-1a over the week's key.
+    let hash = 0xcbf29ce484222325n;
+    for (const ch of w.period) hash = ((hash ^ BigInt(ch.charCodeAt(0))) * 0x100000001b3n) & ((1n << 64n) - 1n);
+    const [charmId] = pool.splice(Number(hash % BigInt(pool.length)), 1);
+    out.push({ charmId, unlockedAt: w.at, achievement, seen: false });
+  }
+  return out;
+}
+
 const sourceKey = (c: (typeof EARNABLE)[number]) =>
-  c.unlock.kind === "achievement" ? c.unlock.id : c.unlock.kind === "dailies" ? `dailies:${c.unlock.count}` : `${c.unlock.kind}:${c.unlock.id}`;
+  c.unlock.kind === "achievement" ? c.unlock.id : c.unlock.kind === "dailies" ? `dailies:${c.unlock.count}` : c.unlock.kind === "mystery" ? "mystery" : `${c.unlock.kind}:${c.unlock.id}`;
 
 /** Grant every due charm once, and record finished collections. Returns the new charms. */
 export function grantAll(st: RewardState): string[] {
@@ -233,6 +261,7 @@ export function grantAll(st: RewardState): string[] {
       .sort((a, b) => a - b);
     for (const c of EARNABLE) {
       const u = c.unlock;
+      if (u.kind === "mystery") continue;
       const at =
         u.kind === "achievement"
           ? st.achievements[u.id]
@@ -244,6 +273,11 @@ export function grantAll(st: RewardState): string[] {
       if (at == null || !Number.isFinite(at) || st.charms.some((x) => x.charmId === c.id)) continue;
       st.charms.push({ charmId: c.id, unlockedAt: at, achievement: sourceKey(c), seen: false });
       granted.push(c.id);
+      changed = true;
+    }
+    for (const m of mysteries(st)) {
+      st.charms.push(m);
+      granted.push(m.charmId);
       changed = true;
     }
     for (const col of COLLECTIONS) {
@@ -282,6 +316,9 @@ function charmStatuses(full: Data, owned: string[], streak: number): CharmStatus
       season = SEASONS.find((s) => s.challenges.some((x) => x.id === u.id));
       const [from, to] = period(def, full.today);
       [got, target, unit] = progress(def, from, to, full);
+    } else if (u.kind === "mystery") {
+      const [from, to] = period(MYSTERY, full.today);
+      [got, target, unit] = progress(MYSTERY, from, to, full);
     } else if (u.kind === "dailies") {
       [got, target, unit] = [full.dailiesDone.length, u.count, "challenges"];
     } else {
@@ -352,6 +389,12 @@ export function board(st: RewardState, data: Omit<Data, "dailiesDone">, streak =
     daily: dailiesFor(data.today).map(view),
     weekly: WEEKLY.map(view),
     monthly: MONTHLY.map(view),
+    mystery: {
+      challenge: view(MYSTERY),
+      charm: st.charms.find((c) => c.achievement === mysterySource(period(MYSTERY, data.today)[2]))?.charmId ?? null,
+      found: CHARMS.filter((c) => isMystery(c) && owned.includes(c.id)).length,
+      total: CHARMS.filter(isMystery).length,
+    },
     seasons,
     collections,
     history: [...st.completions]

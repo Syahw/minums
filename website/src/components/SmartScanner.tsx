@@ -28,7 +28,7 @@ export function SmartScanner() {
   return (
     <section id="scanner" className="scroll-mt-20 border-t border-line bg-bg-soft py-24 sm:py-32">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
-        <div className="grid items-start gap-12 lg:grid-cols-12">
+        <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <p className="text-[12.5px] font-semibold uppercase tracking-[0.12em] text-aqua">
               Smart Scanner
@@ -95,7 +95,7 @@ export function SmartScanner() {
                   <span className="h-2.5 w-2.5 rounded-full bg-black/15" />
                   <span className="h-2.5 w-2.5 rounded-full bg-black/15" />
                 </div>
-                <span className="text-[11.5px] font-medium text-fg-3">
+                <span className="truncate px-2 text-[11.5px] font-medium text-fg-3">
                   Bottle Studio — Scan your bottle
                 </span>
                 <span className="w-10" aria-hidden="true" />

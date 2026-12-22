@@ -11,7 +11,7 @@ import { DownloadSection } from "./components/DownloadSection";
 import { Faq } from "./components/Faq";
 import { Footer } from "./components/Footer";
 import { useLatestRelease } from "./hooks/useLatestRelease";
-import type { HeroCharmId } from "./components/HeroBottle3D";
+import type { HeroCharmId } from "./components/heroBottle";
 
 export function App() {
   const release = useLatestRelease();

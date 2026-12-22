@@ -2,7 +2,7 @@
 
 import { charmById } from "../../charms/catalog";
 import { fmtMl } from "../../lib/format";
-import { call } from "../../lib/store";
+import { call, getState, useStore } from "../../lib/store";
 import type { Challenge } from "../../lib/types";
 import { CheckIcon } from "../ui/Icons";
 import { ProgressBar } from "../ui/ProgressBar";
@@ -54,13 +54,17 @@ export function ChallengeCard({ c }: { c: Challenge }) {
 }
 
 /** Open the Bottle Studio with an earned charm previewed on the bottle. */
-export const tryOn = (charmId: string) => void call((b) => b.openStudio(charmId));
+export const tryOn = (charmId: string) => {
+  if (!getState().snapshot?.capabilities.island) return;
+  void call((b) => b.openStudio(charmId));
+};
 
 /**
  * A charm as a little keyring tag: its picture and name, greyed until it's
  * yours. Once it's yours, clicking it tries it on in the Bottle Studio.
  */
 export function CharmChip({ id, owned, label, small }: { id: string; owned: boolean; label?: string; small?: boolean }) {
+  const canTryOn = useStore((s) => s.snapshot?.capabilities.island ?? true);
   const def = charmById(id);
   if (!def) return null;
   const body = (
@@ -76,9 +80,13 @@ export function CharmChip({ id, owned, label, small }: { id: string; owned: bool
     </>
   );
   const cls = `flex shrink-0 items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 font-medium ${small ? "text-[10px]" : "text-[10.5px]"}`;
-  if (!owned) {
+  if (!owned || !canTryOn) {
     return (
-      <span className={cls} style={{ background: "var(--surface-3)", color: "var(--text-3)" }} title={`Earns the ${def.name} charm`}>
+      <span
+        className={cls}
+        style={owned ? { background: "var(--surface-3)", color: "var(--text)" } : { background: "var(--surface-3)", color: "var(--text-3)" }}
+        title={owned ? `${def.name} is yours` : `Earns the ${def.name} charm`}
+      >
         {body}
       </span>
     );

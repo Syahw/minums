@@ -20,15 +20,13 @@ export function makeFinish(id: FinishId, color: string): Material {
           color: c,
           roughness: 0.08,
           metalness: 0,
-          clearcoat: 1,
-          clearcoatRoughness: 0.05,
           transparent: true,
           opacity: 0.16,
           side: DoubleSide,
           depthWrite: false,
-          envMapIntensity: 1.5,
+          envMapIntensity: 0.9,
         }),
-        0.7,
+        0.6,
       );
     case "frosted":
       // Diffuse, milky and mostly opaque at the edges: rough, not glassy.

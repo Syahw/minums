@@ -13,6 +13,8 @@ export interface Segment {
   /** Which customisable part this is (`PartDef.id`). */
   part: string;
   points: Profile;
+  /** Vertical grip ribs between two heights, `depth` cm deep. */
+  ribs?: { count: number; depth: number; y0: number; y1: number };
 }
 
 /** A part of the bottle the user can recolour and refinish. */
@@ -73,10 +75,10 @@ export const SAMPLES: SampleBottle[] = [
           [3.6, 0.8],
           [3.6, 8.4],
           // Grip waist.
-          ...curve(8.6, 13.6, 10, (t) => 3.6 - 0.34 * Math.sin(Math.PI * t)),
+          ...curve(8.6, 13.6, 24, (t) => 3.6 - 0.34 * Math.sin(Math.PI * t) ** 2),
           [3.6, 17.4],
           // Shoulder into the neck.
-          ...curve(17.6, 20.6, 10, (t) => lerp(3.6, 2.25, ease(t))),
+          ...curve(17.6, 20.6, 20, (t) => lerp(3.6, 2.25, ease(t))),
           [2.25, 21.2],
         ],
       },
@@ -91,6 +93,7 @@ export const SAMPLES: SampleBottle[] = [
           [2.42, 24.6],
           [1.15, 24.85],
         ],
+        ribs: { count: 54, depth: 0.07, y0: 21.75, y1: 23.8 },
       },
       {
         material: "silicone",
@@ -145,7 +148,7 @@ export const SAMPLES: SampleBottle[] = [
         part: "trim",
         points: [
           [4.2, 21.7],
-          ...curve(21.9, 24.5, 12, (t) => lerp(4.2, 3.05, ease(t))),
+          ...curve(21.9, 24.5, 20, (t) => lerp(4.2, 3.05, ease(t))),
           [3.05, 25.0],
         ],
       },
@@ -160,6 +163,7 @@ export const SAMPLES: SampleBottle[] = [
           [3.12, 28.85],
           [0, 29.0],
         ],
+        ribs: { count: 60, depth: 0.07, y0: 25.6, y1: 27.9 },
       },
     ],
     cavity: { wall: 0.5, base: 1.0, top: 24.1 },
@@ -191,9 +195,9 @@ export const SAMPLES: SampleBottle[] = [
           [3.08, 0.14],
           [3.3, 0.6],
           // Belly.
-          ...curve(0.9, 9.6, 14, (t) => 3.3 + 0.32 * Math.sin(Math.PI * t * 0.9)),
+          ...curve(0.9, 9.6, 24, (t) => 3.3 + 0.32 * Math.sin(Math.PI * t) ** 2),
           // Taper into a long neck.
-          ...curve(9.9, 14.2, 14, (t) => lerp(3.3 + 0.32 * Math.sin(Math.PI * 0.9), 1.55, ease(t))),
+          ...curve(9.8, 14.2, 24, (t) => lerp(3.3, 1.55, ease(t))),
           [1.55, 15.9],
           [1.76, 16.2],
           [1.76, 16.5],

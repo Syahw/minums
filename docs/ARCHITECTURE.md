@@ -13,34 +13,58 @@ The UI uses **React 19**, **Tailwind CSS 4** and **Motion** (formerly Framer Mot
 ## Principles
 
 1. **Rust owns the truth.** Settings, drinks, streaks, achievements and the reminder schedule live in Rust. The UI receives `Snapshot`s and sends intents (`log_drink`, `snooze`, …). This matters because **webviews throttle or suspend timers** when a window is hidden or the machine is under load. A JS reminder timer would be unreliable.
-2. **Pure core, thin shell.** `hydration.rs` and `scheduler.rs` are pure functions over plain data. `core.rs` combines them with the database but knows nothing about Tauri. All of it is unit-tested with an in-memory SQLite database.
-3. **Never interrupt.** The island is created with `focusable(false)`, so a reminder can never take keyboard focus. It only becomes focusable while the user has explicitly opened the dashboard (for text input).
+2. **Pure core, thin shell.** `core/hydration.rs`, `core/scheduler.rs`, `core/insights.rs`, `core/challenges.rs` and `core/charms.rs` are pure functions over plain data. `core/engine.rs` (`Core`) combines them with the database but knows nothing about Tauri. All of it is unit-tested with an in-memory SQLite database.
+3. **Strict platform boundary.** `core/` and `app/` must compile for both desktop and mobile targets (`cargo check --target aarch64-apple-ios` runs in CI). Shared code may not call desktop-gated Tauri APIs (tray, menu, window placement, autostart, single-instance, updater) or desktop OS APIs; platform code goes in `desktop/` (`#[cfg(desktop)]`) or `mobile/` (`#[cfg(mobile)]`). The UI reads `Snapshot.capabilities` so controls that don't apply on a platform are hidden cleanly.
+4. **Never interrupt.** On desktop, the island is created with `focusable(false)`, so a reminder can never take keyboard focus. It only becomes focusable while the user has explicitly opened the dashboard (for text input).
 
 ## Rust modules (`src-tauri/src`)
 
+### Core (`core/`, Tauri-free, shared across desktop and mobile)
+
 | Module | Responsibility |
 |---|---|
-| `model.rs` | Serde types shared with the UI (camelCase JSON) |
-| `hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
-| `scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
-| `insights.rs` | Hydration Insights, pure: period summaries (week, month, 3/6/12 months), day detail, hour-of-day distribution and rules-based observations ("Your Hydration Patterns"), only from enough data. Shared counting rules: averages per tracked day; rates over days since the first drink; today counts once logged (goal rate: once met) |
-| `challenges.rs` | Challenges, pure and config-driven: the daily pool (3 a day, picked deterministically from the date), weekly (Monday start), monthly and seasonal challenges; periods, progress from real day totals and sips (drinks before 04:00 never count as morning), the seasons calendar |
-| `charms.rs` | One rewards table for every charm (`CHARMS`: `Unlock::Free`, `Achievement`, `Challenge`, `Dailies(n)`, `Collection`), the collections (`COLLECTIONS`, optionally seasonal, with a reward), `due()` and `complete_collections()`: what is owed, dated when it was earned |
-| `messages.rs` | Context-aware copy with a no-repeat rotation |
-| `db.rs` | Schema migrations (`PRAGMA user_version`, now v7), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, challenge and collection completions, key/value store |
-| `core.rs` | Business operations plus the heartbeat (`Core::tick`); no Tauri |
-| `actions.rs` | Side effects shared by commands, the tray and the heartbeat: mutate `Core`, then emit events |
-| `commands.rs` | IPC surface (all `async`, so they run off the main thread) |
-| `runtime.rs` | Heartbeat thread: every 5 s, or immediately when nudged |
-| `window.rs` | Island geometry, multi-monitor placement, drag persistence |
-| `tray.rs` | Menu bar / tray menu with live text |
-| `updater.rs` | Signed self-updates: check, download, verify, install, relaunch; tray menu entry; background checks |
-| `sound.rs` | Reminder chime (`afplay` on macOS, `MessageBeep` on Windows) |
-| `idle.rs` | System idle time via CoreGraphics on macOS and `GetLastInputInfo` on Windows |
-| `studio.rs` | The Bottle Studio window: normal, focusable, created on demand and destroyed on close; allows the camera, nothing else |
-| `recon.rs` | 3D reconstruction: `ReconstructionProvider` trait, the Apple Object Capture sidecar provider, line-protocol parsing, failure advice, the single background job. Tauri-free, unit-tested with a fake provider |
+| `core/model.rs` | Serde types shared with the UI (camelCase JSON), including `Capabilities` |
+| `core/hydration.rs` | Day keys (with a configurable rollover hour), streaks, achievement rules, suggested amount |
+| `core/scheduler.rs` | Reminder state machine: `tick`, `on_hydrated`, `on_snooze`, `on_pause`, `on_resume_from_gap`, `status` |
+| `core/insights.rs` | Hydration Insights, pure: period summaries (week, month, 3/6/12 months), day detail, hour-of-day distribution and rules-based observations ("Your Hydration Patterns"), only from enough data. Shared counting rules: averages per tracked day; rates over days since the first drink; today counts once logged (goal rate: once met) |
+| `core/challenges.rs` | Challenges, pure and config-driven: the daily pool (3 a day, picked deterministically from the date), weekly (Monday start), monthly and seasonal challenges; periods, progress from real day totals and sips (drinks before 04:00 never count as morning), the seasons calendar |
+| `core/charms.rs` | One rewards table for every charm (`CHARMS`: `Unlock::Free`, `Achievement`, `Challenge`, `Dailies(n)`, `Collection`), the collections (`COLLECTIONS`, optionally seasonal, with a reward), `due()` and `complete_collections()`: what is owed, dated when it was earned |
+| `core/messages.rs` | Context-aware copy with a no-repeat rotation |
+| `core/db.rs` | Schema migrations (`PRAGMA user_version`, now v7), drinks, per-day goals, achievements, bottles (a drink and the bottle it came from change in one transaction), charm designs, challenge and collection completions, key/value store |
+| `core/engine.rs` | `Core`: business operations plus the heartbeat (`Core::tick`); no Tauri |
+| `core/scan.rs` | Scanner photo sets on disk (`<app data>/scans/<id>/`): validated ids and names, atomic writes, manifest, draft cleanup, startup recovery of interrupted jobs. No Tauri dependency, unit-tested |
+| `core/recon.rs` | 3D reconstruction core: `ReconstructionProvider` trait, line-protocol parsing, failure advice, single background job bookkeeping. Tauri-free, unit-tested with a fake provider |
+
+### Shared Tauri shell (`app/`, desktop + mobile)
+
+| Module | Responsibility |
+|---|---|
+| `app/mod.rs` | `AppState` (`Mutex<Core>`) |
+| `app/actions.rs` | Shared side effects: mutate `Core`, emit events, call platform hooks behind `#[cfg(desktop)]` |
+| `app/commands.rs` | Shared IPC commands (drinks, settings, reminders, insights, rewards, bottles, charm designs, scan storage — all `async`, running off the main thread) |
+
+### Desktop shell (`desktop/`, `#[cfg(desktop)]`)
+
+| Module | Responsibility |
+|---|---|
+| `desktop/mod.rs` | `DesktopState`, desktop plugin registration (`single-instance`, `updater`, `autostart`), island/tray/heartbeat setup and `RunEvent` handling |
+| `desktop/actions.rs` | Desktop-only side effects: autostart sync, island show/hide, chime/notification delivery, heartbeat wake, quit |
+| `desktop/commands.rs` | Desktop-only IPC commands: island geometry/visibility, updater, Bottle Studio window, OS camera settings, 3D reconstruction |
+| `desktop/runtime.rs` | Heartbeat thread: every 5 s, or immediately when nudged |
+| `desktop/window.rs` | Island geometry, multi-monitor placement, drag persistence |
+| `desktop/tray.rs` | Menu bar / tray menu with live text |
+| `desktop/updater.rs` | Signed self-updates: check, download, verify, install, relaunch; tray menu entry; background checks |
+| `desktop/sound.rs` | Reminder chime (`afplay` on macOS, `MessageBeep` on Windows) |
+| `desktop/idle.rs` | System idle time via CoreGraphics on macOS and `GetLastInputInfo` on Windows |
+| `desktop/studio.rs` | The Bottle Studio window: normal, focusable, created on demand and destroyed on close; allows the camera, nothing else |
+| `desktop/recon.rs` | Apple Object Capture sidecar provider (`minums-reconstruct`) on macOS |
 | `helpers/reconstruct/main.swift` | `minums-reconstruct`, the Object Capture sidecar (macOS): probe, reconstruction, OBJ → GLB. Exits by itself if Minums dies (parent-pid watchdog). Built by `build.rs` (per architecture, plus a `lipo` universal), bundled via `tauri.macos.conf.json` |
-| `scan.rs` | Scanner photo sets on disk (`<app data>/scans/<id>/`): validated ids and names, atomic writes, manifest, draft cleanup, startup recovery of interrupted jobs. No Tauri dependency, unit-tested |
+
+### Mobile shell (`mobile/`, `#[cfg(mobile)]`)
+
+| Module | Responsibility |
+|---|---|
+| `mobile/mod.rs` | Opens the full-screen `"main"` webview window (`index.html`, capability in `capabilities/mobile.json`) and broadcasts initial state; generated Xcode (`gen/apple`) and Android (`gen/android`) projects wrap the compiled Rust library |
 
 ### Data model
 
@@ -159,6 +183,7 @@ studio/            Bottle Studio window (second Vite entry, `studio.html`);
 ## Adding a feature: a checklist
 
 - New persisted field? Add it to `Settings` with a `Default` (old settings still deserialise), mirror it in `types.ts`, and add it to `DEFAULT_SETTINGS` in the mock.
-- New achievement? Add a rule in `hydration.rs` (with a test), its id in `ACHIEVEMENTS` on both sides, and its metadata and glyph in `achievements.ts` and `Medal.tsx`.
-- New challenge, season or collection? Add it to `challenges.rs` or `charms.rs::COLLECTIONS` (and its reward to `CHARMS`), then the same entry in `src/lib/mockRewards.ts` and the catalog; the tests fail until both sides agree. Seasons are date ranges in local days, so no release is needed when one starts.
-- Scheduling change? Write the test in `scheduler.rs` first. It's pure, so tests are cheap.
+- New achievement? Add a rule in `core/hydration.rs` (with a test), its id in `ACHIEVEMENTS` on both sides, and its metadata and glyph in `achievements.ts` and `Medal.tsx`.
+- New challenge, season or collection? Add it to `core/challenges.rs` or `core/charms.rs::COLLECTIONS` (and its reward to `CHARMS`), then the same entry in `src/lib/mockRewards.ts` and the catalog; the tests fail until both sides agree. Seasons are date ranges in local days, so no release is needed when one starts.
+- Scheduling change? Write the test in `core/scheduler.rs` first. It's pure, so tests are cheap.
+- New desktop-only command or OS integration? Put it under `desktop/`, guard it with `#[cfg(desktop)]`, and expose a flag on `Capabilities` if the UI needs to know.

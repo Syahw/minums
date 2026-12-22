@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowDown,
@@ -12,14 +12,11 @@ import {
   Sparkles,
   Sticker,
 } from "lucide-react";
-import {
-  HeroBottle3D,
-  type HeroBottleId,
-  type HeroCharmId,
-  type HeroFinishId,
-} from "./HeroBottle3D";
+import type { HeroBottleId, HeroCharmId, HeroFinishId } from "./heroBottle";
 import { detectVisitorOs, type ReleaseDownloads } from "../hooks/useLatestRelease";
 import { AppleIcon, DropletTrayIcon, WindowsIcon } from "./Icons";
+
+const HeroBottle3D = lazy(() => import("./HeroBottle3D"));
 
 interface HeroProps {
   release: ReleaseDownloads;
@@ -181,7 +178,7 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
     >
       {/* Main Hero Grid: Clarity + CTA on Left, Interactive 3D Bottle + Live Island on Right */}
       <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-4 sm:px-8">
-        <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-6">
+        <div className="grid grid-cols-1 items-center gap-7 sm:gap-8 lg:grid-cols-12 lg:gap-6">
           {/* Left Column: Real H1, Value Prop, Primary CTAs, Trust Strip */}
           <div className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left">
             <motion.div
@@ -226,9 +223,9 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, delay: 0.15 }}
-              className="mt-6 flex flex-wrap items-center justify-center gap-2.5 lg:justify-start"
+              className="mt-6 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 lg:justify-start"
             >
-              <a href={primaryHref} className="btn-ink h-11 px-5 text-[14px]">
+              <a href={primaryHref} className="btn-ink h-11 px-4 text-[14px] whitespace-nowrap sm:px-5">
                 {os === "windows" ? (
                   <WindowsIcon className="h-4 w-4" />
                 ) : (
@@ -236,8 +233,11 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
                 )}
                 <span>{primaryLabel}</span>
               </a>
-              <a href="#island" className="btn-secondary h-11 px-5 text-[14px]">
-                <span>Try live island</span>
+              <a href="#island" className="btn-secondary h-11 px-4 text-[14px] whitespace-nowrap sm:px-5">
+                <span>
+                  Try <span className="hidden sm:inline">live island</span>
+                  <span className="sm:hidden">it live</span>
+                </span>
                 <ArrowDown className="h-3.5 w-3.5 text-fg-2" />
               </a>
             </motion.div>
@@ -292,7 +292,7 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, delay: 0.12 }}
-              className="relative z-30 mb-1 sm:mb-2"
+              className="relative z-30 mb-1 flex flex-col items-center sm:mb-2"
             >
               <div className="glass-pill relative flex items-center gap-3 overflow-hidden rounded-full py-1.5 pr-2 pl-3.5 shadow-[0_14px_30px_-10px_rgba(15,23,42,0.18)]">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-aqua/15 text-aqua">
@@ -349,7 +349,7 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 1.03 }}
                     transition={{ duration: 0.28 }}
-                    className="font-playful text-[25vw] leading-none font-bold tracking-[-0.04em] text-white/90 sm:text-[150px] lg:text-[158px]"
+                    className="font-playful text-[25vw] leading-none font-bold tracking-[-0.04em] text-white/90 sm:text-[150px] lg:text-[136px]"
                     style={{ textShadow: "0 10px 36px rgba(135, 110, 125, 0.08)" }}
                   >
                     {currentBottle.wordmark}
@@ -358,16 +358,18 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
               </div>
 
               {/* Live Interactive Three.js WebGL Bottle */}
-              <div className="relative z-10 h-[360px] w-full max-w-[340px] sm:h-[440px] sm:max-w-[430px] lg:h-[490px] lg:max-w-[460px]">
-                <HeroBottle3D
-                  bottleId={bottleId}
-                  color={color}
-                  finish={finish}
-                  showStickers={showStickers}
-                  charms={charms}
-                  peekWater={peekWater}
-                  waterFill={waterFill}
-                />
+              <div className="relative z-10 h-[400px] w-full max-w-[340px] sm:h-[440px] sm:max-w-[430px] lg:h-[490px] lg:max-w-[460px]">
+                <Suspense fallback={null}>
+                  <HeroBottle3D
+                    bottleId={bottleId}
+                    color={color}
+                    finish={finish}
+                    showStickers={showStickers}
+                    charms={charms}
+                    peekWater={peekWater}
+                    waterFill={waterFill}
+                  />
+                </Suspense>
               </div>
 
               {/* Desktop/Tablet Right Floating Vertical Customiser Pill */}
@@ -574,7 +576,7 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
               </AnimatePresence>
 
               <div
-                className="glass-pill flex items-center gap-2 overflow-x-auto rounded-full px-2.5 py-2"
+                className="glass-pill mx-auto flex max-w-[400px] items-center justify-between gap-1 overflow-x-auto rounded-full px-2 py-2 [scrollbar-width:none]"
                 aria-label="Customise 3D hero bottle"
               >
                 <button
@@ -688,7 +690,10 @@ export function Hero({ release, externalCharmRequest }: HeroProps) {
 
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg-2/85">
             <Sparkles className="h-3.5 w-3.5 text-aqua" />
-            <span>Drag the 3D bottle to spin · Customise finishes &amp; charms live</span>
+            <span className="sm:hidden">Drag to spin · Tap to swirl the water</span>
+            <span className="hidden sm:inline">
+              Drag the 3D bottle to spin · Customise finishes &amp; charms live
+            </span>
           </div>
         </div>
       </div>

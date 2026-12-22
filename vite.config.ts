@@ -19,8 +19,11 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {
-    // WebView2 (Chromium) on Windows, WKWebView (Safari 14+) on macOS.
-    target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari14",
+    // WebView2 / Android WebView (Chromium) vs WKWebView (Safari 14+) on macOS/iOS.
+    target:
+      process.env.TAURI_ENV_PLATFORM === "windows" || process.env.TAURI_ENV_PLATFORM === "android"
+        ? "chrome105"
+        : "safari14",
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     // three.js (~630 kB, ~160 kB gzipped) is one lazily loaded chunk by design.

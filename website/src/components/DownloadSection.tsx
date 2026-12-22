@@ -93,7 +93,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
           </div>
         </div>
 
-        <div className="mt-10 grid gap-5 lg:grid-cols-2">
+        <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* macOS card */}
           <div
             className={`surface-card flex flex-col justify-between rounded-[24px] p-6 sm:p-8 ${
@@ -112,7 +112,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
                   </div>
                 </div>
                 {os === "mac" && (
-                  <span className="rounded-full border border-aqua/25 bg-[#e7f8fd] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0891c7]">
+                  <span className="shrink-0 rounded-full border border-aqua/25 bg-[#e7f8fd] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0891c7]">
                     Your OS
                   </span>
                 )}
@@ -129,11 +129,13 @@ export function DownloadSection({ release }: DownloadSectionProps) {
             <div className="mt-7 space-y-2.5">
               <a
                 href={release.macArm}
-                className="btn-ink h-11 w-full justify-between px-4 text-[13.5px] sm:px-5 sm:text-[14px]"
+                className="btn-ink h-11 w-full justify-between px-4 text-[13px] whitespace-nowrap sm:px-5 sm:text-[14px]"
               >
                 <span className="inline-flex items-center gap-2">
                   <ArrowDownToLine className="h-4 w-4 shrink-0" />
-                  <span>Apple Silicon (M1 or newer)</span>
+                  <span>
+                    Apple Silicon<span className="hidden sm:inline"> (M1 or newer)</span>
+                  </span>
                 </span>
                 <span className="tabular font-mono text-[11.5px] opacity-75">
                   {release.macArmSize ? `${release.macArmSize} · .dmg` : ".dmg"}
@@ -142,7 +144,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
 
               <a
                 href={release.macIntel}
-                className="btn-secondary h-11 w-full justify-between px-4 text-[13.5px] sm:px-5 sm:text-[14px]"
+                className="btn-secondary h-11 w-full justify-between px-4 text-[13px] whitespace-nowrap sm:px-5 sm:text-[14px]"
               >
                 <span className="inline-flex items-center gap-2">
                   <ArrowDownToLine className="h-4 w-4 shrink-0 text-fg-2" />
@@ -177,7 +179,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
                   </div>
                 </div>
                 {os === "windows" && (
-                  <span className="rounded-full border border-aqua/25 bg-[#e7f8fd] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0891c7]">
+                  <span className="shrink-0 rounded-full border border-aqua/25 bg-[#e7f8fd] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0891c7]">
                     Your OS
                   </span>
                 )}
@@ -193,11 +195,13 @@ export function DownloadSection({ release }: DownloadSectionProps) {
             <div className="mt-7 space-y-2.5">
               <a
                 href={release.winExe}
-                className="btn-ink h-11 w-full justify-between px-4 text-[13.5px] sm:px-5 sm:text-[14px]"
+                className="btn-ink h-11 w-full justify-between px-4 text-[13px] whitespace-nowrap sm:px-5 sm:text-[14px]"
               >
                 <span className="inline-flex items-center gap-2">
                   <ArrowDownToLine className="h-4 w-4 shrink-0" />
-                  <span>Windows Installer (recommended)</span>
+                  <span>
+                    Windows Installer<span className="hidden sm:inline"> (recommended)</span>
+                  </span>
                 </span>
                 <span className="tabular font-mono text-[11.5px] opacity-75">
                   {release.winExeSize ? `${release.winExeSize} · .exe` : "-Setup.exe"}
@@ -206,11 +210,13 @@ export function DownloadSection({ release }: DownloadSectionProps) {
 
               <a
                 href={release.winMsi}
-                className="btn-secondary h-11 w-full justify-between px-4 text-[13.5px] sm:px-5 sm:text-[14px]"
+                className="btn-secondary h-11 w-full justify-between px-4 text-[13px] whitespace-nowrap sm:px-5 sm:text-[14px]"
               >
                 <span className="inline-flex items-center gap-2">
                   <ArrowDownToLine className="h-4 w-4 shrink-0 text-fg-2" />
-                  <span>Windows MSI (for managed PCs)</span>
+                  <span>
+                    Windows MSI<span className="hidden sm:inline"> (for managed PCs)</span>
+                  </span>
                 </span>
                 <span className="tabular font-mono text-[11.5px] text-fg-3">
                   {release.winMsiSize ? `${release.winMsiSize} · .msi` : ".msi"}
@@ -275,7 +281,7 @@ export function DownloadSection({ release }: DownloadSectionProps) {
           </div>
 
           {guideOs === "mac" ? (
-            <div className="mt-5 grid gap-5 lg:grid-cols-12 lg:items-center">
+            <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
               <ol className="space-y-2.5 text-[13.5px] text-fg-2 lg:col-span-6">
                 <li className="flex items-start gap-2.5">
                   <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#e7f8fd] font-mono text-[11px] font-bold text-[#0891c7]">

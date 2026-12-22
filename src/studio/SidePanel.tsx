@@ -3,6 +3,12 @@ import { useEffect, useState } from "react";
 import { NumberField } from "../components/ui/Controls";
 import { ProgressBar } from "../components/ui/ProgressBar";
 import { DropIcon, TrashIcon } from "../components/ui/Icons";
+import { DrinkPicker } from "../components/drink/DrinkPicker";
+import { PetChoice } from "../components/drink/PetChoice";
+import { PourButton } from "../components/drink/PourButton";
+import { usePour } from "../hooks/usePour";
+import { petGrowth, petMood, type PetMood } from "../lib/pet";
+import { MAX_POUR } from "../lib/pour";
 import { ConfirmButton } from "./ConfirmButton";
 import { fmtBytes, fmtMl } from "../lib/format";
 import { quatMul, TURNS, type Quat } from "../bottle3d/orient";
@@ -19,6 +25,9 @@ import {
   setActive,
   setCapacity,
   setContents,
+  setDrink,
+  setPet,
+  setStudio,
   sip,
   useStudio,
 } from "./state";
@@ -29,6 +38,7 @@ export function SidePanel() {
     <aside className="scroll flex w-[296px] shrink-0 flex-col gap-3 border-l border-[var(--line)] p-3" aria-label="Bottle details">
       <Ownership />
       <Contents />
+      <Companion />
       {origin === "scan" && <Orientation />}
       <Details />
     </aside>
@@ -74,11 +84,44 @@ function Orientation() {
   );
 }
 
+const MOOD_TEXT: Record<PetMood, string> = {
+  sleepy: "Dozing. A drink would perk it up.",
+  calm: "Drifting along.",
+  lively: "Lively: you're on pace.",
+  happy: "Over the moon: you reached your goal.",
+};
+
+/** Who lives in the bottle. It's the same one in every bottle, and on the dashboard. */
+function Companion() {
+  const snap = useStudio((s) => s.snap);
+  if (!snap) return null;
+  const { pet } = snap.settings;
+  return (
+    <section className="panel flex flex-col gap-2.5 p-3.5" aria-label="Bottle pet">
+      <h2 className="text-fg-2 text-[12px] font-semibold">Bottle pet</h2>
+      <PetChoice pet={pet} onChange={(p) => void setPet(p)} />
+      <p className="text-fg-3 text-[11px] leading-[15px]">
+        {pet === "none"
+          ? "Someone to keep your water company. It perks up when you keep pace and grows with your streak."
+          : `${MOOD_TEXT[petMood(snap, Date.now())]} ${petGrowth(snap.streak.longest)}`}
+      </p>
+    </section>
+  );
+}
+
 function Contents() {
   const b = useStudio((s) => selected(s));
-  const ratio = b.capacityMl ? b.currentMl / b.capacityMl : 0;
-  const empty = b.currentMl <= 0;
-  const full = b.currentMl >= b.capacityMl;
+  // Pouring from a demo only empties it; from the bottle in use it logs a drink.
+  const canPour = b.dbId == null || !!b.active;
+  const max = Math.min(MAX_POUR, b.currentMl);
+  const pour = usePour({ max, onPour: (ml) => (b.dbId == null ? sip(ml) : void drink(ml)), from: b.id, actual: b.currentMl });
+  const { ml: poured, holding } = pour;
+  useEffect(() => setStudio({ pour: { ml: poured, holding } }), [poured, holding]);
+  useEffect(() => () => setStudio({ pour: { ml: 0, holding: false } }), []);
+  const left = b.currentMl - poured;
+  const ratio = b.capacityMl ? left / b.capacityMl : 0;
+  const empty = left <= 0;
+  const full = left >= b.capacityMl;
   return (
     <section className="panel flex flex-col gap-3 p-3.5" aria-label="Contents">
       <div className="flex items-center justify-between">
@@ -95,13 +138,13 @@ function Contents() {
       </div>
       <div className="num flex items-baseline gap-1">
         <motion.span
-          key={b.id + b.currentMl}
-          initial={{ y: 8, opacity: 0 }}
+          key={b.id + (holding ? "pour" : b.currentMl)}
+          initial={holding ? false : { y: 8, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ type: "spring", stiffness: 420, damping: 28 }}
           className="text-[32px] leading-none font-semibold tracking-[-0.03em]"
         >
-          {fmtMl(b.currentMl)}
+          {fmtMl(left)}
         </motion.span>
         <span className="text-fg-3 text-[13px] font-medium">of {fmtMl(b.capacityMl)} ml</span>
       </div>
@@ -112,11 +155,21 @@ function Contents() {
         min={0}
         max={b.capacityMl}
         step={10}
-        value={b.currentMl}
+        value={left}
         onChange={(e) => setContents(Number(e.target.value))}
         aria-label="Amount in the bottle"
         style={{ ["--pct" as string]: `${ratio * 100}%` }}
       />
+      <DrinkPicker label="What's in the bottle" value={b.drinkType} onChange={(drinkType) => setDrink({ drinkType })} ice={b.ice} onIce={(ice) => setDrink({ ice })} />
+      {canPour && (
+        <PourButton
+          pour={pour}
+          max={max}
+          disabled={max <= 0 ? "The bottle is empty. Refill it first." : undefined}
+          title={b.dbId == null ? "Hold to pour. This is a demo, so nothing is logged." : undefined}
+          className="w-full"
+        />
+      )}
       <div className="flex gap-1.5">
         {b.dbId == null ? (
           <>

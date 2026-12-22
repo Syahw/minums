@@ -72,7 +72,7 @@ function Card({ b, active: selected }: { b: StudioBottle; active: boolean }) {
         )}
         <span className="relative grid h-[64px] w-[40px] shrink-0 place-items-center">
           {b.outline.length > 1 ? (
-            <BottleSilhouette outline={b.outline} cavity={b.cavity} fill={fill} width={34} height={62} tint={b.swatch} />
+            <BottleSilhouette outline={b.outline} cavity={b.cavity} fill={fill} width={34} height={62} tint={b.swatch} drink={b.drinkType} />
           ) : (
             <span className="h-[52px] w-[24px] rounded-[8px]" style={{ background: "var(--surface-3)" }} />
           )}
